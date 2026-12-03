@@ -28,27 +28,10 @@ const Color kSeedColor = Color(0xFFB45309);
   );
 }
 
-const _body = 'Inter'; // UI text
-const _display = 'YoungSerif'; // headlines / book titles
-
 ThemeData buildTheme(ColorScheme scheme) {
-  final textTheme = const TextTheme(
-    displayLarge: TextStyle(fontFamily: _display),
-    displayMedium: TextStyle(fontFamily: _display),
-    displaySmall: TextStyle(fontFamily: _display),
-    headlineLarge: TextStyle(fontFamily: _display),
-    headlineMedium: TextStyle(fontFamily: _display),
-    headlineSmall: TextStyle(fontFamily: _display),
-    titleLarge: TextStyle(fontFamily: _display),
-    titleMedium: TextStyle(fontWeight: FontWeight.w600),
-    labelLarge: TextStyle(fontWeight: FontWeight.w600),
-  );
-
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
-    fontFamily: _body,
-    textTheme: textTheme,
     scaffoldBackgroundColor: scheme.surface,
     visualDensity: VisualDensity.standard,
     appBarTheme: AppBarTheme(

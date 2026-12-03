@@ -37,21 +37,17 @@ class HomePage extends ConsumerWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
             child: Row(children: [
-              Image.asset('assets/images/logo.png', width: 44, height: 44),
-              const SizedBox(width: 8),
               Expanded(
                 child: GestureDetector(
                   onTap: () => context.push('/search'),
                   child: const AbsorbPointer(
-                    child: SearchBar(hintText: 'Search your library', leading: Icon(Icons.search)),
+                    child: SearchBar(hintText: 'Search your library', leading: Icon(Icons.search_rounded)),
                   ),
                 ),
               ),
-              PopupMenuButton<String>(
-                onSelected: (v) {
-                  if (v == 'settings') context.push('/settings');
-                },
-                itemBuilder: (_) => const [PopupMenuItem(value: 'settings', child: Text('Settings'))],
+              IconButton(
+                icon: const Icon(Icons.settings_rounded),
+                onPressed: () => context.push('/settings'),
               ),
             ]),
           ),

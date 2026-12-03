@@ -79,7 +79,18 @@ class BookPage extends ConsumerWidget {
           Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text('Readaloud is ${book.readaloudStatus!.toLowerCase()} on the server.', style: theme.textTheme.bodySmall)),
         if (book.description != null) ...[
           const SizedBox(height: 16),
-          Text(book.description!.replaceAll(RegExp(r'<[^>]*>'), '')),
+          Card.filled(
+            clipBehavior: Clip.antiAlias,
+            child: ExpansionTile(
+              title: Text('Summary', style: theme.textTheme.titleSmall),
+              dense: true,
+              shape: const Border(),
+              collapsedShape: const Border(),
+              childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              expandedCrossAxisAlignment: CrossAxisAlignment.start,
+              children: [Text(book.description!.replaceAll(RegExp(r'<[^>]*>'), ''))],
+            ),
+          ),
         ],
         if (book.tags.isNotEmpty) ...[
           const SizedBox(height: 16),

@@ -45,7 +45,8 @@ class DownloadService {
     final token = CancelToken();
     _cancel[key] = token;
     final dest = await pathFor(book.uuid, format);
-    final zipPath = '$dest.download';
+    // extractFileToDisk picks the decoder from the extension, so it must be .zip
+    final zipPath = '$dest.zip';
     try {
       await db.setDownload(book.uuid, format.apiName, 'DOWNLOADING', progress: 0);
       onUpdate(0, 'DOWNLOADING');
