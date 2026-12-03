@@ -246,7 +246,8 @@ class DownloadInfo {
   final String status;
   final double progress;
   final String? error; // human-readable reason when status == ERROR
-  const DownloadInfo(this.status, [this.progress = 0, this.error]);
+  final int received; // bytes so far (the only progress when the size is unknown)
+  const DownloadInfo(this.status, [this.progress = 0, this.error, this.received = 0]);
   bool get done => status == 'DOWNLOADED';
   bool get downloading => status == 'DOWNLOADING';
   bool get extracting => status == 'EXTRACTING';
@@ -321,8 +322,8 @@ class DownloadsNotifier extends Notifier<Map<String, DownloadInfo>> {
     try {
       state = {...state, k: DownloadInfo('DOWNLOADING', before?.resumable ?? false ? before!.progress : 0)};
       final api = await ref.read(serversProvider.notifier).api(b.serverUuid);
-      await svc.download(b, f, api, (p, s) {
-        state = {...state, k: DownloadInfo(s, p)};
+      await svc.download(b, f, api, (p, s, [r = 0]) {
+        state = {...state, k: DownloadInfo(s, p, null, r)};
       });
     } catch (e, st) {
       if (e is DioException && CancelToken.isCancel(e)) return;

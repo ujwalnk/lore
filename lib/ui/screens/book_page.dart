@@ -288,7 +288,9 @@ class _FormatCard extends ConsumerWidget {
     final subtitle = info.done
         ? 'On this device'
         : info.downloading
-            ? (info.progress == 0 ? 'Starting\u2026' : 'Downloading \u00b7 $pctText')
+            ? (info.progress == 0
+                ? (info.received > 0 ? 'Downloading \u00b7 ${(info.received / 1048576).toStringAsFixed(1)} MB' : 'Starting\u2026')
+                : 'Downloading \u00b7 $pctText')
             : info.extracting
                 ? 'Unpacking\u2026'
                 : info.paused

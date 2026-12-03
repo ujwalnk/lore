@@ -1,0 +1,68 @@
+# Lore (Storyteller Flutter client): repo context
+
+Flutter rewrite of the Storyteller mobile app (original: React Native / Expo, `applications/mobile`).
+Talks to the existing Storyteller server at `/api/v2`, so libraries, statuses and reading positions carry over.
+Handles ebooks, audiobooks and "readalouds" (EPUB with SMIL media overlays: synced text and audio).
+
+- Package name `lore`, Android id `com.example.lore` (placeholder, not yet customised). Version 0.0.1.
+- SDK: Dart >=3.6, Flutter >=3.27. State: Riverpod 2 `Notifier`s. Routing: go_router. HTTP: dio. Storage: sqflite + flutter_secure_storage.
+- Status: per the README, the code has **never been compiled** in the authoring environment. Run `flutter analyze` first and expect small API-drift fixes.
+- Only `android/` is present in this snapshot (no `ios/`). No tests exist (`flutter_test` is a dev dependency only).
+
+## Commands
+
+```bash
+flutter pub get
+flutter analyze          # lints: flutter_lints; prefer_const_constructors and avoid_print are off
+flutter run
+```
+
+README setup mentions `flutter create --platforms=android,ios --org app.storyteller .` and `python3 tool/configure_platforms.py`. **`tool/` is not in this snapshot**, so manifest/Info.plist patching may need to be done by hand. Android manifest already has INTERNET, WAKE_LOCK, FOREGROUND_SERVICE(_MEDIA_PLAYBACK), CAMERA, POST_NOTIFICATIONS, the audio_service service/receiver, and the `storyteller://` callback activity for web auth. iOS needs deployment target 13.0+.
+
+## Layout (`lib/`, ~6.4k lines)
+
+| Path | Role |
+|---|---|
+| `main.dart` | Init order: error hooks, `JustAudioBackground.init`, `AppDb.open()`, load prefs, `ProviderScope` overrides (`dbProvider`, `initialPrefsProvider`). `StorytellerApp` applies Material 3 + `dynamic_color`; theme mode from prefs. |
+| `router.dart` | Global `router` (go_router). Routes: `/`, `/search`, `/settings`, `/log`, `/custom-theme`, `/custom-fonts`, `/server?uuid=`, `/book/:uuid`, `/listen/:uuid`, `/read/:uuid?format=readaloud\|ebook`, `/shelf/:type`, `/{collection,series,author,narrator,tag}/:uuid`. Unknown routes fall back to Home. |
+| `core/` | `constants.dart` (`kAppScheme='storyteller'`, `kApiPrefix='/api/v2'`, `kFontRoute='/__st/fonts/'`), `theme.dart` (`buildSchemes`, `buildTheme`). |
+| `data/api_client.dart` | `ApiClient(baseUrl, token)`: books, statuses, positions, image/cover/download URLs, `validate()`. Static auth helpers: `exchangeAppToken`, `exchangeDeviceCode` (polls, honours `slow_down`), `currentUsername`. |
+| `data/db.dart` | `AppDb` (sqflite, schema version 1, no migrations yet). Tables: `server`, `book` (raw server JSON), `status`, `download`, `position`, `bookmark`, `highlight`, `kv` (prefs JSON under key `prefs`). |
+| `data/download_service.dart` | Resumable zip download (HTTP `Range`), then extraction in `Isolate.run`; pause/cancel/retry. |
+| `data/epub_package.dart` | Parses an extracted EPUB: spine, TOC (EPUB3 nav, NCX fallback), SMIL media-overlay clips; natural-sorted audio file list for audiobooks. |
+| `data/local_server.dart` | Loopback `HttpServer` (random port) serving the extracted EPUB and bundled fonts to the reader WebView; blocks `..` traversal. |
+| `models/` | `book.dart` (Book, `BookFormat {readaloud, ebook, audiobook}`), `locator.dart` (Readium-compatible `BookLocator`, keeps raw JSON), `prefs.dart` (`Preferences`, `ColorTheme`; ~600 lines). |
+| `providers/providers.dart` | Global `log` (500-line in-memory buffer shown in Settings > Logs), `prefsProvider`, `serversProvider`, `libraryProvider`, `statusesProvider`, `positionServiceProvider`, `downloadsProvider`, shelf selectors. |
+| `audio/player_controller.dart` | `PlayerController` (`playerProvider`) around a single `just_audio` player, shared by audiobook and readaloud. |
+| `reader/` | `reader_page.dart` (flutter_inappwebview host), `reader_js.dart` (injected JS/CSS, fonts), `reading_settings.dart`, `navigation_sheet.dart` (TOC / bookmarks / highlights). |
+| `ui/screens`, `ui/widgets` | Home, Book, Listen, Server (login), list/search, Settings pages; shelf, cover, mini-player, speed control, format switch. |
+
+## Key architecture and behaviour
+
+- **Auth**: browser login via `flutter_web_auth_2` (`storyteller://` callback) or QR device-code login (`mobile_scanner`). Tokens live in secure storage under `server.<uuid>.token`; server rows in SQLite. Multiple servers supported; `ServersNotifier.api(serverUuid)` builds an authenticated client.
+- **Library**: `LibraryNotifier.reload()` reads cached books from SQLite; `refresh()` re-fetches from servers and replaces per-server rows. Offline-first.
+- **Positions**: saved locally with a `synced` flag, pushed to the server by `PositionService` (offline queue, `flush()`). Only `progression` / `totalProgression` / fragments are synced, not Readium's exact `position` numbers.
+- **Downloads**: state `NONE | DOWNLOADING | PAUSED | EXTRACTING | DOWNLOADED | ERROR`. Partial zip is kept on drop/pause and continued via `Range`; an HTTP error discards it; extraction or disk errors restart. Progress falls back to bytes received when the server gives no size.
+- **Reader**: EPUB extracted to disk, served by `LocalServer`, rendered in an InAppWebView with injected JS. Paginated or scroll, 1/2 columns, themes (Day/Sepia/Night/custom), fonts (default Literata; Bookerly, OpenDyslexic, custom). Chapter title and progress are drawn by Flutter in the margins so they never affect pagination. Readaloud highlights follow SMIL clips; audio is prepared in the background and the reader works without it.
+- **Audio**: `just_audio_background` allows only one `AudioPlayer`, so everything shares it. Switching audiobook to ebook saves the audio position first so the reader opens at the matching place; coming from audiobook carries only overall progress.
+- **Theming**: app chrome is Material 3 (dynamic colour on Android 12+, brand seed otherwise) and is independent of reader themes.
+
+## Gotchas and conventions
+
+- Closures passed to `Isolate.run` must capture only simple values (Strings). Capturing `this`, DB handles or Riverpod closures fails with "object is unsendable". The extraction function is top-level for this reason. Keep it that way.
+- `extractFileToDisk` picks its decoder from the file extension, so the partial/downloaded file must end in `.zip`.
+- The logger uses `ProductionFilter` deliberately; the default filter silences release builds and left the in-app log empty. Errors escaping try/catch are routed to the log via `FlutterError.onError` and `PlatformDispatcher.onError`.
+- Write downloads through an awaited `RandomAccessFile`, not an `IOSink` (which buffers in memory on large audiobooks). Always close the file so its length is exact for the next `Range` request.
+- DB schema is version 1 with only `onCreate`. Any schema change needs an `onUpgrade` and a version bump.
+- `AppDb.setDownload` preserves existing `path`/`extra` when they are not passed.
+- Preferences persist as one JSON blob in `kv`; `PrefsNotifier.update` writes on every change.
+- Unknown locator fields must round-trip untouched to the server (`BookLocator` keeps the raw map).
+- Release builds are currently signed with debug keys (TODO in `android/app/build.gradle.kts`).
+
+## Not ported / known gaps
+
+Android Auto / CarPlay, home-screen mini-player widget, hinge/foldable support, EAS build config, importing local EPUB files, exact Readium `position` numbering.
+
+## Assets
+
+`assets/fonts/`: EB Garamond, Cormorant Garamond (OFL), Literata, Bookerly, OpenDyslexic, Young Serif. `assets/images/` (icon, logo), `assets/app_icon.png` (for `flutter_launcher_icons`). Note: the `pubspec.yaml` asset list covers only `assets/images/` plus the declared font families; `UI font Inter` mentioned in the README is not declared in the font list.

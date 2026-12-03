@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -98,7 +99,7 @@ class DownloadService {
     Book book,
     BookFormat format,
     ApiClient api,
-    void Function(double progress, String status) onUpdate,
+    void Function(double progress, String status, [int received]) onUpdate,
   ) async {
     final key = _key(book.uuid, format);
     if (_cancel.containsKey(key)) return; // already running
@@ -119,7 +120,7 @@ class DownloadService {
       if (have > 0) log.i('Resuming download of ${book.uuid} (${format.apiName}) at $have bytes');
 
       if (!(meta.total > 0 && have == meta.total)) {
-        var last = progress;
+        var last = progress, lastBytes = 0, lastLogged = -1;
         meta = await _fetch(
           api: api,
           book: book,
@@ -128,11 +129,24 @@ class DownloadService {
           meta: meta,
           token: token,
           onProgress: (received, total) {
-            if (total <= 0) return;
+            if (total <= 0) {
+              // Server didn't say how big the file is (zip built on the fly):
+              // there's no percentage, so report megabytes instead.
+              if (received - lastBytes >= 512 * 1024) {
+                lastBytes = received;
+                onUpdate(0, 'DOWNLOADING', received);
+              }
+              return;
+            }
             progress = received / total * 0.9; // last 10% reserved for extraction
             if (progress - last > 0.01) {
               last = progress;
-              onUpdate(progress, 'DOWNLOADING');
+              onUpdate(progress, 'DOWNLOADING', received);
+            }
+            final tenth = (progress / 0.9 * 10).floor();
+            if (tenth != lastLogged) {
+              lastLogged = tenth;
+              log.i('Download ${book.uuid} (${format.apiName}): ${tenth * 10}% ($received of $total bytes)');
             }
           },
         );
@@ -175,7 +189,7 @@ class DownloadService {
         final keep = refused ? 0.0 : progress;
         await db.setDownload(book.uuid, format.apiName, 'ERROR', progress: keep);
         onUpdate(keep, 'ERROR');
-      } else if (e is DownloadIncomplete || e is SocketException || e is HttpException) {
+      } else if (e is DownloadIncomplete || e is SocketException || e is HttpException || e is TimeoutException) {
         log.e('Download interrupted: $e');
         await db.setDownload(book.uuid, format.apiName, 'ERROR', progress: progress);
         onUpdate(progress, 'ERROR');
@@ -267,17 +281,21 @@ class DownloadService {
       await db.setDownload(book.uuid, format.apiName, 'DOWNLOADING', extra: meta.encode());
 
       var received = have;
-      final sink = zip.openWrite(mode: append ? FileMode.append : FileMode.write);
+      // Written through a RandomAccessFile with every write awaited, so the
+      // network is held back while the disk catches up (an IOSink just buffers
+      // in memory, which on a big audiobook bogs the app down).
+      final raf = await zip.open(mode: append ? FileMode.append : FileMode.write);
       try {
-        await for (final chunk in body.stream) {
-          sink.add(chunk);
+        // A connection that goes silent would otherwise hang forever.
+        await for (final chunk in body.stream.timeout(const Duration(seconds: 60))) {
+          await raf.writeFrom(chunk);
           received += chunk.length;
           onProgress(received, total);
         }
       } finally {
         // Always close: the file length must be exact for the next Range.
         try {
-          await sink.close();
+          await raf.close();
         } catch (_) {}
       }
       if (total > 0 && received < total) throw DownloadIncomplete(received, total);
