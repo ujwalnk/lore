@@ -23,6 +23,7 @@ import '../models/book.dart';
 import '../models/locator.dart';
 import '../models/prefs.dart';
 import '../providers/providers.dart';
+import '../ui/widgets/format_switch.dart';
 import '../ui/widgets/mini_player.dart';
 import '../ui/widgets/speed_control.dart';
 import 'navigation_sheet.dart';
@@ -111,7 +112,14 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
       var idx = 0;
       Map<String, dynamic>? target;
       final pos = ref.read(libraryProvider).positions[book.uuid]?.locator;
-      if (pos != null && !pos.type.startsWith('audio')) {
+      if (pos != null && pos.type.startsWith('audio')) {
+        // Came over from the audiobook: only the overall progress carries across.
+        if (pos.totalProgression != null) {
+          final r = pkg.locateTotal(pos.totalProgression!);
+          idx = r.$1;
+          target = {'progression': r.$2};
+        }
+      } else if (pos != null) {
         idx = pkg.spineIndexOf(pos.hrefPath);
         if (idx < 0 && pos.totalProgression != null) {
           final r = pkg.locateTotal(pos.totalProgression!);
@@ -577,6 +585,9 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
             IconButton(icon: Icon(Icons.bookmark_add_rounded, color: fg), onPressed: _addBookmark),
             IconButton(icon: Icon(Icons.format_list_bulleted_rounded, color: fg), onPressed: _openNavigation),
             IconButton(icon: Icon(Icons.text_fields_rounded, color: fg), onPressed: _openSettings),
+            // Same button in ebook and readaloud mode: jump to the audiobook.
+            FormatSwitchButton(book: _book!, from: widget.format, color: fg),
+            const SizedBox(width: 4),
           ]),
         ),
       ),

@@ -13,6 +13,8 @@ import '../../models/book.dart';
 import '../widgets/speed_control.dart';
 import '../../reader/reader_page.dart' show ensureFontsDir;
 
+const _tilePad = EdgeInsets.symmetric(horizontal: 20);
+
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key});
 
@@ -21,100 +23,236 @@ class SettingsPage extends ConsumerWidget {
     final prefs = ref.watch(prefsProvider);
     final set = ref.read(prefsProvider.notifier).update;
     final servers = ref.watch(serversProvider);
+    final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Settings')),
-      body: ListView(children: [
-        const _Header('Servers'),
-        for (final s in servers)
-          ListTile(
-            title: Text(Uri.parse(s.baseUrl).host),
-            subtitle: Text(s.username ?? ''),
-            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-              IconButton(icon: const Icon(Icons.login_rounded), tooltip: 'Log in again', onPressed: () => context.push('/server?uuid=${s.uuid}')),
-              IconButton(
-                icon: const Icon(Icons.delete_outline_rounded),
-                onPressed: () async {
-                  final ok = await showDialog<bool>(
-                    context: context,
-                    builder: (c) => AlertDialog(
-                      title: const Text('Remove server?'),
-                      content: const Text('Downloaded books from this server will be forgotten.'),
-                      actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')), TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Remove'))],
+      body: CustomScrollView(slivers: [
+        const SliverAppBar.large(title: Text('Settings')),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+          sliver: SliverList.list(children: [
+            // ---------------------------------------------------------- servers
+            _SettingsCard(icon: Icons.cloud_rounded, title: 'Servers', children: [
+              if (servers.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+                  child: Text('No server connected yet.', style: TextStyle(color: scheme.onSurfaceVariant)),
+                ),
+              for (final s in servers)
+                ListTile(
+                  contentPadding: _tilePad,
+                  leading: CircleAvatar(
+                    backgroundColor: scheme.secondaryContainer,
+                    foregroundColor: scheme.onSecondaryContainer,
+                    child: Text(Uri.parse(s.baseUrl).host.isEmpty ? '?' : Uri.parse(s.baseUrl).host[0].toUpperCase()),
+                  ),
+                  title: Text(Uri.parse(s.baseUrl).host),
+                  subtitle: (s.username ?? '').isEmpty ? null : Text(s.username!),
+                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                    IconButton(icon: const Icon(Icons.login_rounded), tooltip: 'Log in again', onPressed: () => context.push('/server?uuid=${s.uuid}')),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline_rounded),
+                      tooltip: 'Remove server',
+                      onPressed: () async {
+                        final ok = await showDialog<bool>(
+                          context: context,
+                          builder: (c) => AlertDialog(
+                            title: const Text('Remove server?'),
+                            content: const Text('Downloaded books from this server will be forgotten.'),
+                            actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')), TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Remove'))],
+                          ),
+                        );
+                        if (ok == true) await ref.read(serversProvider.notifier).remove(s.uuid);
+                      },
                     ),
-                  );
-                  if (ok == true) await ref.read(serversProvider.notifier).remove(s.uuid);
-                },
+                  ]),
+                ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: FilledButton.tonalIcon(icon: const Icon(Icons.add_rounded), label: const Text('Add server'), onPressed: () => context.push('/server')),
+                ),
               ),
             ]),
-          ),
-        ListTile(leading: const Icon(Icons.add_rounded), title: const Text('Add server'), onTap: () => context.push('/server')),
-        const Divider(),
-        const _Header('Appearance'),
-        ListTile(
-          title: const Text('Dark mode'),
-          trailing: DropdownButton<String>(
-            value: prefs.darkMode,
-            items: const [DropdownMenuItem(value: 'auto', child: Text('Auto')), DropdownMenuItem(value: 'on', child: Text('On')), DropdownMenuItem(value: 'off', child: Text('Off'))],
-            onChanged: (v) => set((x) => x.copyWith(darkMode: v)),
-          ),
+
+            // -------------------------------------------------------- appearance
+            _SettingsCard(icon: Icons.palette_rounded, title: 'Appearance', children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('App theme', style: Theme.of(context).textTheme.bodyLarge),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: SegmentedButton<String>(
+                      showSelectedIcon: false,
+                      segments: const [
+                        ButtonSegment(value: 'auto', icon: Icon(Icons.brightness_auto_rounded), label: Text('Auto')),
+                        ButtonSegment(value: 'on', icon: Icon(Icons.dark_mode_rounded), label: Text('Dark')),
+                        ButtonSegment(value: 'off', icon: Icon(Icons.light_mode_rounded), label: Text('Light')),
+                      ],
+                      selected: {prefs.darkMode},
+                      onSelectionChanged: (v) => set((x) => x.copyWith(darkMode: v.first)),
+                    ),
+                  ),
+                ]),
+              ),
+              ListTile(
+                contentPadding: _tilePad,
+                title: const Text('Light reader theme'),
+                trailing: _Picker(
+                  value: prefs.colorThemes.any((t) => t.name == prefs.lightTheme && !t.isDark) ? prefs.lightTheme : null,
+                  options: [for (final t in prefs.colorThemes.where((t) => !t.isDark)) t.name],
+                  onChanged: (v) => set((x) => x.copyWith(lightTheme: v)),
+                ),
+              ),
+              ListTile(
+                contentPadding: _tilePad,
+                title: const Text('Dark reader theme'),
+                trailing: _Picker(
+                  value: prefs.colorThemes.any((t) => t.name == prefs.darkTheme && t.isDark) ? prefs.darkTheme : null,
+                  options: [for (final t in prefs.colorThemes.where((t) => t.isDark)) t.name],
+                  onChanged: (v) => set((x) => x.copyWith(darkTheme: v)),
+                ),
+              ),
+              ListTile(
+                contentPadding: _tilePad,
+                leading: const Icon(Icons.format_paint_rounded),
+                title: const Text('Custom themes'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => context.push('/custom-theme'),
+              ),
+              ListTile(
+                contentPadding: _tilePad,
+                leading: const Icon(Icons.font_download_rounded),
+                title: const Text('Custom fonts'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => context.push('/custom-fonts'),
+              ),
+            ]),
+
+            // ---------------------------------------------------------- playback
+            _SettingsCard(icon: Icons.headphones_rounded, title: 'Playback', children: [
+              ListTile(
+                contentPadding: _tilePad,
+                title: const Text('Audiobook speed'),
+                subtitle: SpeedControl(value: prefs.audioSpeed, onChanged: (v) => applySpeed(ref, BookFormat.audiobook, v)),
+              ),
+              ListTile(
+                contentPadding: _tilePad,
+                title: const Text('Readaloud speed'),
+                subtitle: SpeedControl(value: prefs.readaloudSpeed, onChanged: (v) => applySpeed(ref, BookFormat.readaloud, v)),
+              ),
+              SwitchListTile(
+                contentPadding: _tilePad,
+                title: const Text('Automatic rewind'),
+                value: prefs.rewindEnabled,
+                onChanged: (v) => set((x) => x.copyWith(rewindEnabled: v)),
+              ),
+              if (prefs.rewindEnabled) ...[
+                ListTile(
+                  contentPadding: _tilePad,
+                  title: const Text('After interruption'),
+                  subtitle: Slider(min: 0, max: 30, divisions: 30, value: prefs.rewindAfterInterruption.toDouble(), label: '${prefs.rewindAfterInterruption}s', onChanged: (v) => set((x) => x.copyWith(rewindAfterInterruption: v.round()))),
+                  trailing: Text('${prefs.rewindAfterInterruption}s'),
+                ),
+                ListTile(
+                  contentPadding: _tilePad,
+                  title: const Text('After a long break'),
+                  subtitle: Slider(min: 0, max: 60, divisions: 60, value: prefs.rewindAfterBreak.toDouble(), label: '${prefs.rewindAfterBreak}s', onChanged: (v) => set((x) => x.copyWith(rewindAfterBreak: v.round()))),
+                  trailing: Text('${prefs.rewindAfterBreak}s'),
+                ),
+              ],
+            ]),
+
+            // ----------------------------------------------------------- support
+            _SettingsCard(icon: Icons.help_outline_rounded, title: 'Support', children: [
+              ListTile(
+                contentPadding: _tilePad,
+                leading: const Icon(Icons.bug_report_rounded),
+                title: const Text('Logs'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => context.push('/log'),
+              ),
+              const ListTile(
+                contentPadding: _tilePad,
+                leading: Icon(Icons.info_outline_rounded),
+                title: Text('Storyteller'),
+                subtitle: Text('Flutter client 2.12.0'),
+              ),
+            ]),
+          ]),
         ),
-        ListTile(
-          title: const Text('Light reader theme'),
-          trailing: DropdownButton<String>(
-            value: prefs.colorThemes.any((t) => t.name == prefs.lightTheme && !t.isDark) ? prefs.lightTheme : null,
-            items: [for (final t in prefs.colorThemes.where((t) => !t.isDark)) DropdownMenuItem(value: t.name, child: Text(t.name))],
-            onChanged: (v) => set((x) => x.copyWith(lightTheme: v)),
-          ),
-        ),
-        ListTile(
-          title: const Text('Dark reader theme'),
-          trailing: DropdownButton<String>(
-            value: prefs.colorThemes.any((t) => t.name == prefs.darkTheme && t.isDark) ? prefs.darkTheme : null,
-            items: [for (final t in prefs.colorThemes.where((t) => t.isDark)) DropdownMenuItem(value: t.name, child: Text(t.name))],
-            onChanged: (v) => set((x) => x.copyWith(darkTheme: v)),
-          ),
-        ),
-        ListTile(title: const Text('Custom themes'), trailing: const Icon(Icons.chevron_right_rounded), onTap: () => context.push('/custom-theme')),
-        ListTile(title: const Text('Custom fonts'), trailing: const Icon(Icons.chevron_right_rounded), onTap: () => context.push('/custom-fonts')),
-        const Divider(),
-        const _Header('Playback'),
-        ListTile(
-          title: const Text('Audiobook speed'),
-          subtitle: SpeedControl(value: prefs.audioSpeed, onChanged: (v) => applySpeed(ref, BookFormat.audiobook, v)),
-        ),
-        ListTile(
-          title: const Text('Readaloud speed'),
-          subtitle: SpeedControl(value: prefs.readaloudSpeed, onChanged: (v) => applySpeed(ref, BookFormat.readaloud, v)),
-        ),
-        SwitchListTile(title: const Text('Automatic rewind'), value: prefs.rewindEnabled, onChanged: (v) => set((x) => x.copyWith(rewindEnabled: v))),
-        if (prefs.rewindEnabled) ...[
-          ListTile(
-            title: const Text('After interruption'),
-            subtitle: Slider(min: 0, max: 30, divisions: 30, value: prefs.rewindAfterInterruption.toDouble(), label: '${prefs.rewindAfterInterruption}s', onChanged: (v) => set((x) => x.copyWith(rewindAfterInterruption: v.round()))),
-          ),
-          ListTile(
-            title: const Text('After a long break'),
-            subtitle: Slider(min: 0, max: 60, divisions: 60, value: prefs.rewindAfterBreak.toDouble(), label: '${prefs.rewindAfterBreak}s', onChanged: (v) => set((x) => x.copyWith(rewindAfterBreak: v.round()))),
-          ),
-        ],
-        const Divider(),
-        const _Header('Support'),
-        ListTile(title: const Text('Logs'), trailing: const Icon(Icons.chevron_right_rounded), onTap: () => context.push('/log')),
-        const ListTile(title: Text('Storyteller'), subtitle: Text('Flutter client 2.12.0')),
       ]),
     );
   }
 }
 
-class _Header extends StatelessWidget {
-  final String text;
-  const _Header(this.text);
+/// A settings section: a rounded tonal card with an icon badge and title.
+class _SettingsCard extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final List<Widget> children;
+  const _SettingsCard({required this.icon, required this.title, required this.children});
+
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-        child: Text(text, style: Theme.of(context).textTheme.titleSmall?.copyWith(color: Theme.of(context).colorScheme.primary)),
-      );
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Card(
+      elevation: 0,
+      margin: const EdgeInsets.only(bottom: 12),
+      color: scheme.surfaceContainer,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
+            child: Row(children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(color: scheme.primaryContainer, shape: BoxShape.circle),
+                child: Icon(icon, size: 20, color: scheme.onPrimaryContainer),
+              ),
+              const SizedBox(width: 12),
+              Text(title, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+            ]),
+          ),
+          ...children,
+        ]),
+      ),
+    );
+  }
+}
+
+/// Tonal pill that opens a menu; replaces the plain underlined dropdowns.
+class _Picker extends StatelessWidget {
+  final String? value;
+  final List<String> options;
+  final ValueChanged<String> onChanged;
+  const _Picker({required this.value, required this.options, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return PopupMenuButton<String>(
+      initialValue: value,
+      onSelected: onChanged,
+      itemBuilder: (_) => [for (final o in options) PopupMenuItem(value: o, child: Text(o))],
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(14, 7, 8, 7),
+        decoration: BoxDecoration(color: scheme.secondaryContainer, borderRadius: BorderRadius.circular(20)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Text(value ?? 'Select', style: Theme.of(context).textTheme.labelLarge?.copyWith(color: scheme.onSecondaryContainer)),
+          Icon(Icons.arrow_drop_down_rounded, size: 20, color: scheme.onSecondaryContainer),
+        ]),
+      ),
+    );
+  }
 }
 
 class LogPage extends StatelessWidget {

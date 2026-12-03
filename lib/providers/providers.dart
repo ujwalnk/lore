@@ -242,12 +242,22 @@ final positionServiceProvider = Provider((ref) => PositionService(ref));
 
 // -------------------------------------------------------------- downloads
 class DownloadInfo {
-  final String status; // NONE | DOWNLOADING | DOWNLOADED | ERROR
+  /// NONE | DOWNLOADING | PAUSED | EXTRACTING | DOWNLOADED | ERROR
+  final String status;
   final double progress;
   final String? error; // human-readable reason when status == ERROR
   const DownloadInfo(this.status, [this.progress = 0, this.error]);
   bool get done => status == 'DOWNLOADED';
-  bool get active => status == 'DOWNLOADING';
+  bool get downloading => status == 'DOWNLOADING';
+  bool get extracting => status == 'EXTRACTING';
+  bool get paused => status == 'PAUSED';
+  bool get failed => status == 'ERROR';
+
+  /// A transfer or extraction is in flight (so don't start another one).
+  bool get active => downloading || extracting;
+
+  /// Part of the file is on disk, so Resume / Retry continues rather than restarts.
+  bool get resumable => paused || (failed && progress > 0);
 }
 
 class DownloadsNotifier extends Notifier<Map<String, DownloadInfo>> {
@@ -259,14 +269,24 @@ class DownloadsNotifier extends Notifier<Map<String, DownloadInfo>> {
 
   Future<void> _load() async {
     final rows = await ref.read(dbProvider).downloads();
-    state = {
-      for (final r in rows)
-        '${r['bookUuid']}|${r['format']}': DownloadInfo(
-          // Anything that was mid-download when the app died is not usable.
-          r['status'] == 'DOWNLOADING' ? 'ERROR' : r['status'] as String,
-          (r['progress'] as num?)?.toDouble() ?? 0,
-        )
-    };
+    final svc = ref.read(downloadServiceProvider);
+    final out = <String, DownloadInfo>{};
+    for (final r in rows) {
+      final uuid = r['bookUuid'] as String;
+      final fmt = BookFormat.values.where((f) => f.apiName == r['format']).firstOrNull;
+      if (fmt == null) continue;
+      var status = r['status'] as String;
+      var progress = (r['progress'] as num?)?.toDouble() ?? 0;
+      if (status == 'DOWNLOADING' || status == 'PAUSED' || status == 'EXTRACTING') {
+        // The app died mid-transfer. If the partial zip is still there the
+        // download can simply be resumed; otherwise it has to be retried.
+        final partial = await svc.partialProgress(uuid, fmt);
+        status = partial == null ? 'ERROR' : 'PAUSED';
+        progress = partial ?? 0;
+      }
+      out['$uuid|${r['format']}'] = DownloadInfo(status, progress);
+    }
+    state = out;
   }
 
   static String key(String uuid, BookFormat f) => '$uuid|${f.apiName}';
@@ -290,23 +310,40 @@ class DownloadsNotifier extends Notifier<Map<String, DownloadInfo>> {
     return e.toString();
   }
 
+  /// Starts a download, or continues one that was paused / interrupted
+  /// (the service picks up the partial file on its own).
   Future<void> start(Book b, BookFormat f) async {
     final k = key(b.uuid, f);
-    log.i('Download requested: "${b.title}" (${f.apiName})');
+    final svc = ref.read(downloadServiceProvider);
+    if (svc.isRunning(b.uuid, f)) return;
+    final before = state[k];
+    log.i('${before?.resumable ?? false ? 'Resume' : 'Download'} requested: "${b.title}" (${f.apiName})');
     try {
-      state = {...state, k: const DownloadInfo('DOWNLOADING', 0)};
+      state = {...state, k: DownloadInfo('DOWNLOADING', before?.resumable ?? false ? before!.progress : 0)};
       final api = await ref.read(serversProvider.notifier).api(b.serverUuid);
-      await ref.read(downloadServiceProvider).download(b, f, api, (p, s) {
+      await svc.download(b, f, api, (p, s) {
         state = {...state, k: DownloadInfo(s, p)};
       });
     } catch (e, st) {
       if (e is DioException && CancelToken.isCancel(e)) return;
       log.e('Download failed for ${b.uuid} (${f.apiName}): ${describe(e)}', error: e, stackTrace: st);
-      state = {...state, k: DownloadInfo('ERROR', 0, describe(e))};
+      state = {...state, k: DownloadInfo('ERROR', state[k]?.progress ?? 0, describe(e))};
     }
   }
 
-  void cancel(Book b, BookFormat f) => ref.read(downloadServiceProvider).cancel(b.uuid, f);
+  /// Stop transferring but keep the partial file.
+  void pause(Book b, BookFormat f) => ref.read(downloadServiceProvider).pause(b.uuid, f);
+
+  Future<void> resume(Book b, BookFormat f) => start(b, f);
+
+  /// Abort and discard. A paused / failed download has no running task to
+  /// report back, so its entry is cleared here.
+  Future<void> cancel(Book b, BookFormat f) async {
+    final svc = ref.read(downloadServiceProvider);
+    final running = svc.isRunning(b.uuid, f);
+    await svc.cancel(b.uuid, f);
+    if (!running) state = {...state}..remove(key(b.uuid, f));
+  }
 
   Future<void> remove(Book b, BookFormat f) async {
     await ref.read(downloadServiceProvider).remove(b.uuid, f);

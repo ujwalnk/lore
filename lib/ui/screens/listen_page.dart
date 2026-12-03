@@ -6,6 +6,7 @@ import '../../audio/player_controller.dart';
 import '../../models/book.dart';
 import '../../providers/providers.dart';
 import '../widgets/book_cover.dart';
+import '../widgets/format_switch.dart';
 import '../widgets/speed_control.dart';
 import '../widgets/mini_player.dart';
 
@@ -54,6 +55,10 @@ class _ListenPageState extends ConsumerState<ListenPage> {
       appBar: AppBar(
         leading: IconButton(icon: const Icon(Icons.keyboard_arrow_down_rounded), onPressed: () => context.pop()),
         title: Text(book.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        actions: [
+          FormatSwitchButton(book: book, from: BookFormat.audiobook),
+          const SizedBox(width: 8),
+        ],
       ),
       body: _error != null
           ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!)))

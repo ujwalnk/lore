@@ -372,7 +372,11 @@ class PlayerController extends Notifier<PlayerState> {
     }
   }
 
-  void _savePosition() {
+  /// Persist the audiobook position right now (used before switching to the
+  /// ebook so the reader opens at the matching place).
+  Future<void> savePositionNow() => _savePosition();
+
+  Future<void> _savePosition() async {
     final b = state.book;
     final t = state.track;
     if (b == null || t == null || state.format != BookFormat.audiobook) return;
@@ -385,7 +389,7 @@ class PlayerController extends Notifier<PlayerState> {
       progression: t.duration.inMilliseconds == 0 ? 0 : player.position.inMilliseconds / t.duration.inMilliseconds,
       totalProgression: total == 0 ? 0 : overallPosition.inMilliseconds / total,
     );
-    ref.read(positionServiceProvider).save(b, loc);
+    await ref.read(positionServiceProvider).save(b, loc);
   }
 }
 
