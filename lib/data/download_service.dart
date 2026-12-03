@@ -11,15 +11,93 @@ import 'package:path_provider/path_provider.dart';
 import '../models/book.dart';
 import '../providers/providers.dart' show log;
 import 'api_client.dart';
+import 'epub_package.dart' show audioExtensions;
 import 'db.dart';
 
-/// Top-level on purpose: the closure passed to Isolate.run captures only these
-/// two Strings. Written inline inside [DownloadService.download], the closure
-/// shared a context with the progress callback / `this` (DB handle, Riverpod
-/// closures) and Isolate.run failed with "object is unsendable" - after the
-/// download had finished, which showed up as a silent "Retry".
-Future<void> _extractZip(String zipPath, String dest) =>
-    Isolate.run(() => extractFileToDisk(zipPath, dest));
+/// Top-level on purpose: the closure passed to Isolate.run captures only
+/// Strings and a SendPort. Written inline inside [DownloadService.download],
+/// the closure shared a context with the progress callback / `this` (DB handle,
+/// Riverpod closures) and Isolate.run failed with "object is unsendable" -
+/// after the download had finished, which showed up as a silent "Retry".
+///
+/// Extracts entry by entry (each one streamed straight to disk) instead of
+/// extractFileToDisk, which gave no feedback for big audiobooks, so the UI sat
+/// on "unpacking" with nothing moving. [onProgress] gets a 0..1 fraction.
+Future<void> _extractZip(String zipPath, String dest, void Function(double) onProgress) async {
+  final port = ReceivePort();
+  final sub = port.listen((m) {
+    if (m is double) onProgress(m);
+    if (m is String) log.d(m); // the isolate has its own log buffer, so it mails lines home
+  });
+  final send = port.sendPort;
+  try {
+    await _runExtractIsolate(zipPath, dest, send);
+  } finally {
+    await sub.cancel();
+    port.close();
+  }
+}
+
+/// Separate top-level function so the closure's context holds nothing but
+/// these three sendable values (see the note on [_extractZip]).
+Future<void> _runExtractIsolate(String zipPath, String dest, SendPort send) =>
+    Isolate.run(() => _extractZipSync(zipPath, dest, send));
+
+Future<void> _extractZipSync(String zipPath, String dest, SendPort progress) async {
+  final sw = Stopwatch()..start();
+  void say(String m) => progress.send('Extract [${sw.elapsedMilliseconds} ms]: $m');
+  final input = InputFileStream(zipPath);
+  try {
+    say('reading zip directory of $zipPath');
+    final archive = ZipDecoder().decodeBuffer(input);
+    final root = p.normalize(p.absolute(dest));
+    var total = 0, fileCount = 0;
+    for (final f in archive.files) {
+      if (f.isFile) {
+        total += f.size;
+        fileCount++;
+      }
+    }
+    say('${archive.files.length} entries ($fileCount files, $total bytes uncompressed) -> $dest');
+    var done = 0, lastSent = -1.0, n = 0;
+    for (final f in archive.files) {
+      final out = p.normalize(p.absolute(p.join(dest, f.name)));
+      // Zip-slip guard: never write outside the destination folder.
+      if (out != root && !p.isWithin(root, out)) {
+        say('SKIPPED entry outside destination: ${f.name}');
+        continue;
+      }
+      if (!f.isFile) {
+        await Directory(out).create(recursive: true);
+        continue;
+      }
+      await Directory(p.dirname(out)).create(recursive: true);
+      n++;
+      if (n <= 30 || n % 25 == 0) say('file $n/$fileCount: ${f.name} (${f.size} bytes)');
+      final os = OutputFileStream(out);
+      try {
+        f.writeContent(os);
+      } catch (e) {
+        say('FAILED on ${f.name}: $e');
+        rethrow;
+      } finally {
+        await os.close();
+      }
+      done += f.size;
+      final frac = total > 0 ? done / total : 0.0;
+      if (frac - lastSent >= 0.01) {
+        lastSent = frac;
+        progress.send(frac);
+      }
+    }
+    say('done, $n files written');
+  } catch (e) {
+    say('FAILED while reading/extracting: $e');
+    rethrow;
+  } finally {
+    await input.close();
+  }
+}
 
 /// The connection ended before the whole file arrived. The partial zip is kept
 /// so the download can continue from where it stopped.
@@ -34,15 +112,20 @@ class DownloadIncomplete implements Exception {
 class _Meta {
   final int total; // size of the whole zip in bytes (0 = unknown)
   final String? validator; // strong ETag or Last-Modified, sent back as If-Range
-  const _Meta({this.total = 0, this.validator});
+  final String? filename; // from Content-Disposition; used when the download is a single file, not a zip
+  const _Meta({this.total = 0, this.validator, this.filename});
 
-  String encode() => jsonEncode({'total': total, if (validator != null) 'validator': validator});
+  String encode() => jsonEncode({
+        'total': total,
+        if (validator != null) 'validator': validator,
+        if (filename != null) 'filename': filename,
+      });
 
   static _Meta decode(String? s) {
     if (s == null || s.isEmpty) return const _Meta();
     try {
       final m = (jsonDecode(s) as Map).cast<String, dynamic>();
-      return _Meta(total: (m['total'] as num?)?.toInt() ?? 0, validator: m['validator'] as String?);
+      return _Meta(total: (m['total'] as num?)?.toInt() ?? 0, validator: m['validator'] as String?, filename: m['filename'] as String?);
     } catch (_) {
       return const _Meta();
     }
@@ -109,6 +192,8 @@ class DownloadService {
     final dest = await pathFor(book.uuid, format);
     final zip = File('$dest.zip');
     var progress = 0.0;
+    final sw = Stopwatch()..start();
+    log.d('Download start: "${book.title}" ${book.uuid} (${format.apiName}) -> $dest');
     try {
       await Directory(p.dirname(dest)).create(recursive: true);
       var meta = await _loadMeta(book.uuid, format);
@@ -159,11 +244,30 @@ class DownloadService {
       final d = Directory(dest);
       if (await d.exists()) await d.delete(recursive: true);
       await d.create(recursive: true);
-      log.i('Download finished (${await zip.length()} bytes), extracting');
-      await _extractZip(zip.path, dest);
-      await zip.delete();
+      log.i('Download finished (${await zip.length()} bytes) after ${sw.elapsed.inSeconds}s');
+      // The server sends an EPUB (a zip) for ebook / readaloud, but a single
+      // audio file (e.g. .m4b) for audiobooks. Only zips are extracted.
+      if (await _logZipHead(zip)) {
+        log.i('Extracting zip');
+        var lastExtract = 0.0;
+        await _extractZip(zip.path, dest, (f) {
+          final pr = 0.92 + f * 0.08; // extraction fills the last 8%
+          if (pr - lastExtract >= 0.01) {
+            lastExtract = pr;
+            onUpdate(pr, 'EXTRACTING');
+          }
+        });
+        log.d('Extraction finished after ${sw.elapsed.inSeconds}s total, deleting zip');
+        await zip.delete();
+      } else {
+        final name = meta.filename ?? 'audiobook.m4b';
+        final target = p.join(dest, name);
+        log.i('Not a zip: keeping it as a single file: $target');
+        await zip.rename(target);
+      }
+      await _logDestSummary(dest);
       await db.setDownload(book.uuid, format.apiName, 'DOWNLOADED', progress: 1, path: dest, extra: '');
-      log.i('Download complete: ${book.uuid} (${format.apiName})');
+      log.i('Download complete: ${book.uuid} (${format.apiName}) in ${sw.elapsed.inSeconds}s');
       onUpdate(1, 'DOWNLOADED');
     } catch (e, st) {
       // Cancelling can surface as a DioException, a socket error or a clean
@@ -181,7 +285,7 @@ class DownloadService {
         return;
       }
       if (e is DioException) {
-        log.e('Dio error: ${e.type.name} status=${e.response?.statusCode} ${e.message}');
+        log.e('Dio error: ${e.type.name} status=${e.response?.statusCode} ${e.message} error=${e.error} url=${e.requestOptions.uri} at ${(progress * 100).round()}% after ${sw.elapsed.inSeconds}s');
         // An HTTP error means the server refused: the partial file is useless.
         // A dropped connection keeps it, so Retry continues instead of restarting.
         final refused = e.response != null;
@@ -190,12 +294,12 @@ class DownloadService {
         await db.setDownload(book.uuid, format.apiName, 'ERROR', progress: keep);
         onUpdate(keep, 'ERROR');
       } else if (e is DownloadIncomplete || e is SocketException || e is HttpException || e is TimeoutException) {
-        log.e('Download interrupted: $e');
+        log.e('Download interrupted: $e (${e.runtimeType}) at ${(progress * 100).round()}% after ${sw.elapsed.inSeconds}s');
         await db.setDownload(book.uuid, format.apiName, 'ERROR', progress: progress);
         onUpdate(progress, 'ERROR');
       } else {
         // Extraction or disk problems: the zip may be corrupt, start over next time.
-        log.e('Download/extract failed: $e', error: e, stackTrace: st);
+        log.e('Download/extract failed: $e (${e.runtimeType}) after ${sw.elapsed.inSeconds}s', error: e, stackTrace: st);
         await _cleanup(zip.path);
         await db.setDownload(book.uuid, format.apiName, 'ERROR');
         onUpdate(0, 'ERROR');
@@ -204,6 +308,71 @@ class DownloadService {
     } finally {
       _cancel.remove(key);
       _pausing.remove(key);
+    }
+  }
+
+  /// Logs the first bytes of the downloaded file. A real zip starts with "PK";
+  /// anything else (an HTML/JSON error page, say) is shown as text.
+  Future<bool> _logZipHead(File zip) async {
+    try {
+      final raf = await zip.open();
+      final head = await raf.read(256);
+      await raf.close();
+      final isZip = head.length >= 4 && head[0] == 0x50 && head[1] == 0x4B;
+      if (isZip) {
+        log.d('File header: PK zip signature');
+      } else {
+        final isMp4 = head.length >= 12 && utf8.decode(head.sublist(4, 8), allowMalformed: true) == 'ftyp';
+        log.d(isMp4
+            ? 'File header: MP4/M4A/M4B audio (ftyp), not a zip'
+            : 'File header is not a zip. First bytes as text: ${utf8.decode(head, allowMalformed: true).replaceAll(RegExp(r'\s+'), ' ')}');
+      }
+      return isZip;
+    } catch (e) {
+      log.w('Could not inspect downloaded file: $e');
+      return true; // fall back to the old behaviour (try to extract)
+    }
+  }
+
+  /// A safe file name for a single-file download, from Content-Disposition
+  /// (`filename="Dragon Haven.m4b"`), with an extension guessed from the
+  /// content type if the name has no audio extension.
+  static String? _filenameFrom(String? disposition, String? contentType) {
+    String? raw;
+    if (disposition != null) {
+      final star = RegExp(r"filename\*\s*=\s*[^']*'[^']*'([^;]+)", caseSensitive: false).firstMatch(disposition);
+      final plain = RegExp(r'filename\s*=\s*"?([^";]+)"?', caseSensitive: false).firstMatch(disposition);
+      if (star != null) {
+        try {
+          raw = Uri.decodeComponent(star.group(1)!.trim());
+        } catch (_) {}
+      }
+      raw ??= plain?.group(1)?.trim();
+    }
+    var name = raw == null ? '' : p.basename(raw).replaceAll(RegExp(r'[^\p{L}\p{N} ._-]', unicode: true), '').trim();
+    if (name.isEmpty || name.startsWith('.')) name = 'audiobook';
+    if (!audioExtensions.contains(p.extension(name).toLowerCase())) {
+      final ct = (contentType ?? '').toLowerCase();
+      name += ct.contains('mpeg') ? '.mp3' : ct.contains('ogg') ? '.ogg' : ct.contains('flac') ? '.flac' : '.m4b';
+    }
+    return name;
+  }
+
+  /// Logs what ended up on disk after extraction.
+  Future<void> _logDestSummary(String dest) async {
+    try {
+      var files = 0, bytes = 0;
+      final sample = <String>[];
+      await for (final e in Directory(dest).list(recursive: true, followLinks: false)) {
+        if (e is File) {
+          files++;
+          bytes += await e.length();
+          if (sample.length < 8) sample.add(p.relative(e.path, from: dest));
+        }
+      }
+      log.d('On disk: $files files, $bytes bytes in $dest; e.g. ${sample.join(', ')}');
+    } catch (e) {
+      log.w('Could not summarise $dest: $e');
     }
   }
 
@@ -221,6 +390,8 @@ class DownloadService {
     var have = await zip.exists() ? await zip.length() : 0;
     for (var attempt = 0; attempt < 2; attempt++) {
       final resume = have > 0;
+      log.d('Fetch attempt ${attempt + 1}: GET ${api.downloadUrl(book.uuid, format.apiName)} '
+          '${resume ? 'Range: bytes=$have-' : 'no Range'}${resume && meta.validator != null ? ' If-Range: ${meta.validator}' : ''}');
       final resp = await Dio().get<ResponseBody>(
         api.downloadUrl(book.uuid, format.apiName),
         cancelToken: token,
@@ -238,6 +409,11 @@ class DownloadService {
       final body = resp.data!;
       final status = resp.statusCode ?? 200;
       final headers = resp.headers;
+      log.d('Response: HTTP $status, content-type=${headers.value('content-type')}, '
+          'content-length=${headers.value('content-length')}, content-range=${headers.value('content-range')}, '
+          'accept-ranges=${headers.value('accept-ranges')}, etag=${headers.value('etag')}, '
+          'content-disposition=${headers.value('content-disposition')}, '
+          'content-encoding=${headers.value('content-encoding')}, transfer-encoding=${headers.value('transfer-encoding')}');
 
       if (status == 416) {
         // Range not satisfiable: either we already have everything, or the
@@ -277,7 +453,8 @@ class DownloadService {
 
       final etag = headers.value('etag');
       final validator = (etag != null && !etag.startsWith('W/')) ? etag : headers.value('last-modified');
-      meta = _Meta(total: total, validator: validator);
+      meta = _Meta(total: total, validator: validator, filename: _filenameFrom(headers.value('content-disposition'), headers.value('content-type')));
+      log.d('Expecting $total bytes total (${append ? 'appending to $have existing' : 'fresh file'}), validator=$validator');
       await db.setDownload(book.uuid, format.apiName, 'DOWNLOADING', extra: meta.encode());
 
       var received = have;

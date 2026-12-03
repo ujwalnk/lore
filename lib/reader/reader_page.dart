@@ -71,9 +71,16 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
 
   bool get _isReadaloud => widget.format == BookFormat.readaloud;
 
+  // `ref` throws "Cannot use ref after the widget was disposed" inside
+  // dispose(), so grab what dispose() needs up front.
+  late final PlayerController _player;
+  late final PositionService _positions;
+
   @override
   void initState() {
     super.initState();
+    _player = ref.read(playerProvider.notifier);
+    _positions = ref.read(positionServiceProvider);
     WidgetsBinding.instance.addObserver(this);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     WakelockPlus.enable();
@@ -86,8 +93,8 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     WakelockPlus.disable();
     _server?.close();
-    if (_isReadaloud) ref.read(playerProvider.notifier).pause();
-    ref.read(positionServiceProvider).flush();
+    if (_isReadaloud) _player.pause();
+    _positions.flush();
     super.dispose();
   }
 

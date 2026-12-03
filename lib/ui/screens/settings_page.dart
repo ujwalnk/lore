@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:path/path.dart' as p;
@@ -259,9 +260,23 @@ class LogPage extends StatelessWidget {
   const LogPage({super.key});
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Logs')),
+        appBar: AppBar(title: const Text('Logs'), actions: [
+          IconButton(
+            icon: const Icon(Icons.copy_all_rounded),
+            tooltip: 'Copy all logs',
+            onPressed: () async {
+              // Oldest first, like a normal log file.
+              final text = LogBuffer.lines.join('\n');
+              await Clipboard.setData(ClipboardData(text: text));
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Copied ${LogBuffer.lines.length} log lines')));
+              }
+            },
+          ),
+        ]),
         body: ListView(padding: const EdgeInsets.all(12), children: [
-          for (final l in LogBuffer.lines.reversed) Text(l, style: const TextStyle(fontFamily: 'monospace', fontSize: 11)),
+          for (final l in LogBuffer.lines.reversed) SelectableText(l, style: const TextStyle(fontFamily: 'monospace', fontSize: 11)),
         ]),
       );
 }

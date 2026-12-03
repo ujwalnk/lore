@@ -24,7 +24,7 @@ class LogBuffer extends LogOutput {
   @override
   void output(OutputEvent event) {
     lines.addAll(event.lines);
-    if (lines.length > 500) lines.removeRange(0, lines.length - 500);
+    if (lines.length > 2000) lines.removeRange(0, lines.length - 2000);
   }
 }
 
@@ -322,7 +322,13 @@ class DownloadsNotifier extends Notifier<Map<String, DownloadInfo>> {
     try {
       state = {...state, k: DownloadInfo('DOWNLOADING', before?.resumable ?? false ? before!.progress : 0)};
       final api = await ref.read(serversProvider.notifier).api(b.serverUuid);
+      log.d('Using server ${b.serverUuid} (${api.baseUrl}), token ${api.token == null ? 'MISSING' : 'present'}');
+      var lastStatus = '';
       await svc.download(b, f, api, (p, s, [r = 0]) {
+        if (s != lastStatus) {
+          lastStatus = s;
+          log.d('Download state ${f.apiName} ${b.uuid}: $s (${(p * 100).toStringAsFixed(1)}%)');
+        }
         state = {...state, k: DownloadInfo(s, p, null, r)};
       });
     } catch (e, st) {
