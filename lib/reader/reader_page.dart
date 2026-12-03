@@ -65,6 +65,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
   List<Map<String, Object?>> _highlights = [];
   List<Map<String, Object?>> _bookmarks = [];
   double? _drag;
+  int _page = 0, _pages = 1; // pages of the current chapter (paginated mode)
 
   bool get _isReadaloud => widget.format == BookFormat.readaloud;
 
@@ -191,7 +192,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
     final activeFragment = (_isReadaloud && clip != null && clip.textHref == href && _follow) ? clip.fragment : null;
     return {
       'css': buildReaderCss(prefs, theme),
-      'cfg': _cfg(prefs),
+      'cfg': _cfg(prefs, theme),
       'target': _target,
       'fragments': _isReadaloud ? _pkg!.clipsFor(href).map((c) => c.fragment).toList() : <String>[],
       'highlights': _chapterHighlights(href),
@@ -199,12 +200,43 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
     };
   }
 
-  Map<String, dynamic> _cfg(Preferences p) => {
-        'scroll': p.scroll,
-        'columns': p.columns,
-        'mh': (22 * p.marginH).round(),
-        'mv': (22 * p.marginV).round(),
-      };
+  /// Layout / behaviour settings the injected script needs (the stylesheet
+  /// carries the rest).
+  Map<String, dynamic> _cfg(Preferences p, ColorTheme theme) {
+    const tints = {
+      'yellow': '250,204,21',
+      'green': '74,222,128',
+      'blue': '96,165,250',
+      'rose': '251,113,133',
+    };
+    final tint = tints[p.rulerColor];
+    return {
+      'scroll': p.scroll,
+      'columns': p.columns,
+      'maxCols': p.maxColumns,
+      'mt': p.marginTop.round(),
+      'mb': p.marginBottom.round(),
+      'ml': p.marginLeft.round(),
+      'mr': p.marginRight.round(),
+      'gapPct': p.gapPercent,
+      'maxInline': p.maxInlineSize.round(),
+      'maxBlock': p.maxBlockSize.round(),
+      'fixDark': theme.isDark && !p.overrideColor,
+      'bg': theme.background,
+      'ignorePub': p.ignorePublisherFonts,
+      'dialogue': dialogueActive(p),
+      'ruler': {
+        'on': p.rulerEnabled,
+        'style': p.rulerStyle,
+        'lines': p.rulerLines,
+        'pos': p.rulerPosition,
+        'thick': p.rulerThickness,
+        'lineColor': p.rulerLineColor,
+        'tint': tint == null ? 'transparent' : 'rgba($tint,${p.rulerOpacity})',
+        'dim': 'rgba(0,0,0,${(p.rulerOpacity * 0.6).toStringAsFixed(2)})',
+      },
+    };
+  }
 
   List<Map<String, dynamic>> _chapterHighlights(String href) => [
         for (final h in _highlights)
@@ -217,11 +249,19 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
     _web?.evaluateJavascript(source: 'ST.setHighlights(${jsonEncode(_chapterHighlights(href))})');
   }
 
-  void _applyStyle() {
+  int _nativeMinFont = -1;
+
+  Future<void> _applyStyle() async {
     if (_web == null || _pkg == null || !_ready) return;
     final prefs = ref.read(prefsProvider);
     final theme = prefs.activeTheme(MediaQuery.platformBrightnessOf(context));
-    _web!.evaluateJavascript(source: 'ST.setStyle(${jsonEncode(buildReaderCss(prefs, theme))}, ${jsonEncode(_cfg(prefs))})');
+    // The WebView's own minimum font size (CSS has no such property).
+    final minFont = prefs.minFontSize.round();
+    if (minFont != _nativeMinFont) {
+      _nativeMinFont = minFont;
+      await _web!.setSettings(settings: InAppWebViewSettings(minimumFontSize: minFont));
+    }
+    await _web!.evaluateJavascript(source: 'ST.setStyle(${jsonEncode(buildReaderCss(prefs, theme))}, ${jsonEncode(_cfg(prefs, theme))})');
   }
 
   void _registerHandlers(InAppWebViewController c) {
@@ -230,6 +270,8 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
     });
     c.addJavaScriptHandler(handlerName: 'progress', callback: (args) {
       final m = (args.first as Map).cast<String, dynamic>();
+      _page = (m['page'] as num?)?.toInt() ?? 0;
+      _pages = (m['pages'] as num?)?.toInt() ?? 1;
       _onProgress((m['progression'] as num).toDouble(), m['fragment'] as String?);
     });
     c.addJavaScriptHandler(handlerName: 'edge', callback: (args) {
@@ -432,6 +474,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
     return Scaffold(
         backgroundColor: bg,
         body: Stack(children: [
+          if (prefs.bgImage.isNotEmpty) _backgroundImage(prefs),
           Positioned.fill(
             child: SafeArea(
               child: InAppWebView(
@@ -450,6 +493,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
                   isInspectable: kDebugMode,
                   useShouldOverrideUrlLoading: false,
                   mixedContentMode: MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW,
+                  minimumFontSize: prefs.minFontSize.round(),
                 ),
                 onWebViewCreated: (c) {
                   _web = c;
@@ -462,11 +506,59 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
               ),
             ),
           ),
+          if (prefs.showHeader || prefs.showFooter) _headerFooter(prefs, fg, total),
           if (!_ready) Positioned.fill(child: IgnorePointer(child: Container(color: bg, child: Center(child: CircularProgressIndicator(color: fg))))),
           if (_showUi) _topBar(context, fg, bg),
           if (_showUi || (_isReadaloud && player.playing)) _bottomBar(context, fg, bg, total, player),
           if (_selection != null) _selectionBar(context),
         ]),
+    );
+  }
+
+  Widget _backgroundImage(Preferences p) {
+    final fit = switch (p.bgSize) { 'contain' => BoxFit.contain, 'repeat' => BoxFit.none, _ => BoxFit.cover };
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: Opacity(
+          opacity: p.bgOpacity.clamp(0.0, 1.0),
+          child: Image.file(
+            File(p.bgImage),
+            fit: fit,
+            alignment: Alignment.topLeft,
+            repeat: p.bgSize == 'repeat' ? ImageRepeat.repeat : ImageRepeat.noRepeat,
+            errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Chapter title above and progress below the text, in the page margins.
+  /// Drawn by the app, so it never moves the text or affects pagination.
+  Widget _headerFooter(Preferences p, Color fg, double total) {
+    final color = p.hfColor.isNotEmpty ? parseHex(p.hfColor, fallback: fg) : fg.withOpacity(.6);
+    final style = TextStyle(color: color, fontSize: p.hfFontSize);
+    final title = _pkg == null ? '' : (_tocTitle(_pkg!.spine[_spine].href) ?? '');
+    var progress = '${(total * 100).round()}%';
+    if (!p.scroll) {
+      if (p.progressStyle == 'fraction') progress = '${_page + 1} / $_pages';
+      if (p.showRemainingPages) progress += '  ·  ${(_pages - _page - 1).clamp(0, _pages)} left';
+    }
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                if (p.showHeader) Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: style) else const SizedBox.shrink(),
+                if (p.showFooter) Text(progress, maxLines: 1, style: style) else const SizedBox.shrink(),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 

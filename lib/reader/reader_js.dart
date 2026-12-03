@@ -11,16 +11,21 @@ const readerScript = r'''
 (function(){
 if (window.ST) return;
 var ST = window.ST = {};
-var cfg = {scroll:false, columns:'auto', mh:22, mv:22};
+var cfg = {scroll:false, columns:'auto', maxCols:2, mt:22, mb:22, ml:22, mr:22, gapPct:0, maxInline:720, maxBlock:1440};
 var activeId = null, fragList = [], fragSet = {}, hl = [], relayoutTimer = null, repTimer = null, selTimer = null;
 
 function call(n, d){ try { return window.flutter_inappwebview.callHandler(n, d); } catch(e) {} }
 function W(){ return window.innerWidth; }
 function H(){ return window.innerHeight; }
-function cols(){ if (cfg.columns === '1') return 1; if (cfg.columns === '2') return 2; return W() >= 700 ? 2 : 1; }
-function styleEl(){
-  var s = document.getElementById('st-style');
-  if (!s) { s = document.createElement('style'); s.id = 'st-style'; (document.head || document.documentElement).appendChild(s); }
+function cols(){
+  var cap = Math.max(1, cfg.maxCols || 2);
+  if (cfg.columns === '1') return 1;
+  if (cfg.columns === '2') return Math.min(2, cap);
+  return Math.min(cap, Math.max(1, Math.floor(W() / 350)));
+}
+function styleEl(id){
+  var s = document.getElementById(id);
+  if (!s) { s = document.createElement('style'); s.id = id; (document.head || document.documentElement).appendChild(s); }
   return s;
 }
 function ensureViewport(){
@@ -29,17 +34,37 @@ function ensureViewport(){
   m.content = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no';
   document.head.appendChild(m);
 }
+// Side margins + "additional margin %", with the column width capped by
+// maxInline: slack is moved into the margins. Page period must stay exactly
+// one viewport wide, so the multi-column gap is always (left + right margin).
+function metrics(){
+  var w = W(), h = H(), n = cols();
+  var ml = cfg.ml, mr = cfg.mr, mt = cfg.mt, mb = cfg.mb;
+  var extra = w * (cfg.gapPct || 0) / 200;
+  ml += extra; mr += extra;
+  var maxI = cfg.maxInline > 0 ? cfg.maxInline : 99999;
+  var gap = ml + mr, colw = (w - gap - (n - 1) * gap) / n;
+  if (colw > maxI) {
+    var g2 = Math.max(0, w / n - maxI), tot = ml + mr;
+    ml = tot > 0 ? g2 * ml / tot : g2 / 2;
+    mr = g2 - ml;
+  }
+  var maxB = cfg.maxBlock > 0 ? cfg.maxBlock : 99999;
+  if (h - mt - mb > maxB) { var ex = (h - mt - mb - maxB) / 2; mt += ex; mb += ex; }
+  return {w: w, h: h, n: n, ml: Math.round(ml), mr: Math.round(mr), mt: Math.round(mt), mb: Math.round(mb)};
+}
 function layoutCss(){
-  var w = W(), h = H(), mh = cfg.mh, mv = cfg.mv;
+  var m = metrics(), w = m.w, h = m.h;
   if (cfg.scroll) {
+    var maxI = cfg.maxInline > 0 ? cfg.maxInline : 99999;
     return 'html{overflow-x:hidden!important;overflow-y:auto!important;height:auto!important}' +
-      'body{margin:0!important;padding:' + mv + 'px ' + mh + 'px!important;width:auto!important;max-width:none!important;box-sizing:border-box!important;height:auto!important}' +
+      'body{margin:0 auto!important;padding:' + m.mt + 'px ' + cfg.mr + 'px ' + m.mb + 'px ' + cfg.ml + 'px!important;width:auto!important;max-width:' + (maxI + cfg.ml + cfg.mr) + 'px!important;box-sizing:border-box!important;height:auto!important}' +
       'img,svg,video{max-width:100%!important;height:auto!important}';
   }
-  var cw = w - 2*mh, ch = h - 2*mv, n = cols();
+  var cw = w - m.ml - m.mr, ch = h - m.mt - m.mb;
   return 'html{overflow:hidden!important;width:' + w + 'px!important;height:' + h + 'px!important}' +
-    'body{margin:' + mv + 'px ' + mh + 'px!important;padding:0!important;width:' + cw + 'px!important;max-width:none!important;height:' + ch + 'px!important;' +
-    'column-count:' + n + '!important;column-gap:' + (2*mh) + 'px!important;column-fill:auto!important;box-sizing:content-box!important;position:static!important}' +
+    'body{margin:' + m.mt + 'px ' + m.mr + 'px ' + m.mb + 'px ' + m.ml + 'px!important;padding:0!important;width:' + cw + 'px!important;max-width:none!important;height:' + ch + 'px!important;' +
+    'column-count:' + m.n + '!important;column-gap:' + (m.ml + m.mr) + 'px!important;column-fill:auto!important;box-sizing:content-box!important;position:static!important}' +
     'img,svg,video{max-width:100%!important;max-height:' + ch + 'px!important;object-fit:contain!important;break-inside:avoid!important}';
 }
 function pages(){
@@ -121,20 +146,217 @@ ST.prev = function(){
 };
 
 // ---- style / layout
+function applyCss(css, c){
+  cfg = c;
+  styleEl('st-style').textContent = css;
+  styleEl('st-layout').textContent = layoutCss();
+}
+function restyle(){
+  ST.applyPublisherFonts(cfg.ignorePub || []);
+  ST.fixDark();
+  ST.markDialogue();
+  ST.updateRuler();
+}
 ST.setStyle = function(css, c){
   var p = ST.progression();
-  cfg = c;
-  styleEl().textContent = css + '/*L*/' + layoutCss();
+  applyCss(css, c);
+  restyle();
   requestAnimationFrame(function(){ ST.goProg(p); });
 };
 function relayout(){
   clearTimeout(relayoutTimer);
   relayoutTimer = setTimeout(function(){
     var p = ST.progression();
-    styleEl().textContent = styleEl().textContent.replace(/\/\*L\*\/[\s\S]*$/, '') + '/*L*/' + layoutCss();
+    styleEl('st-layout').textContent = layoutCss();
+    ST.updateRuler();
     requestAnimationFrame(function(){ ST.goProg(p); });
   }, 200);
 }
+
+// ---- book styles that must be rewritten by script, not by CSS
+var ffKey = '', ffOrig = [];
+function splitFamilies(v){
+  var parts = [], depth = 0, cur = '', q = null;
+  for (var i = 0; i < v.length; i++) {
+    var ch = v.charAt(i);
+    if (q) { cur += ch; if (ch === q && v.charAt(i - 1) !== '\\') q = null; continue; }
+    if (ch === '"' || ch === "'") { q = ch; cur += ch; continue; }
+    if (ch === '(') depth++;
+    if (ch === ')') depth--;
+    if (ch === ',' && depth === 0) { parts.push(cur); cur = ''; continue; }
+    cur += ch;
+  }
+  parts.push(cur);
+  return parts;
+}
+var GENERIC_VAR = {'serif': '--st-serif', 'sans-serif': '--st-sans', 'monospace': '--st-mono'};
+function mapFamilies(v, list){
+  var changed = false;
+  var out = splitFamilies(v).map(function(p){
+    var t = p.trim().toLowerCase();
+    if (list.indexOf(t) >= 0 && GENERIC_VAR[t]) { changed = true; return ' var(' + GENERIC_VAR[t] + ')'; }
+    return p;
+  });
+  return changed ? out.join(',') : null;
+}
+function rewriteRule(r, list){
+  var s = r.style; if (!s) return;
+  var cur = s.getPropertyValue('font-family');
+  if (!cur) return;
+  var nv = mapFamilies(cur, list);
+  if (nv === null) return;
+  var pri = s.getPropertyPriority('font-family');
+  ffOrig.push([r, cur, pri]);
+  s.setProperty('font-family', nv, pri);
+}
+function walkRules(rules, list){
+  for (var i = 0; i < rules.length; i++) {
+    var r = rules[i];
+    if (r.type === 5) continue;            // @font-face declares a name, never rewrite it
+    rewriteRule(r, list);
+    if (r.cssRules) walkRules(r.cssRules, list);
+  }
+}
+// "Ignore publisher font names": a book asking for plain serif / sans-serif /
+// monospace gets the reader's own font for that family instead of the system's.
+ST.applyPublisherFonts = function(list){
+  var key = (list || []).join(',');
+  if (key === ffKey) return;
+  ffKey = key;
+  for (var i = 0; i < ffOrig.length; i++) {
+    try { ffOrig[i][0].style.setProperty('font-family', ffOrig[i][1], ffOrig[i][2]); } catch(e) {}
+  }
+  ffOrig = [];
+  if (!list || !list.length) return;
+  for (var s = 0; s < document.styleSheets.length; s++) {
+    var sh = document.styleSheets[s];
+    if (sh.ownerNode && sh.ownerNode.id && sh.ownerNode.id.indexOf('st-') === 0) continue;
+    try { walkRules(sh.cssRules, list); } catch(e) {}
+  }
+  var inl = document.querySelectorAll('[style*="font"]');
+  for (var k = 0; k < inl.length; k++) rewriteRule(inl[k], list);
+};
+
+// Remember how the book aligned each block *before* our styles are applied, so
+// Override Book Layout can still respect centered / right-aligned text.
+function classifyBook(){
+  var els = document.querySelectorAll('div, p, blockquote, dd'), cls = [], i;
+  for (i = 0; i < els.length; i++) {
+    var a = getComputedStyle(els[i]).textAlign;
+    cls[i] = a === 'center' ? 'aligned-center' : a === 'left' ? 'aligned-left' : a === 'right' ? 'aligned-right' : a === 'justify' ? 'aligned-justify' : null;
+  }
+  for (i = 0; i < els.length; i++) if (cls[i]) els[i].classList.add(cls[i]);
+  var ps = document.querySelectorAll('p');
+  for (i = 0; i < ps.length; i++) {
+    var f = ps[i].firstChild;
+    while (f && f.nodeType === 3 && !f.nodeValue.trim()) f = f.nextSibling;
+    if (f && f.nodeType === 1 && (f.localName === 'img' || f.localName === 'svg')) ps[i].classList.add('leading-image');
+  }
+}
+
+// Dark theme without "Override Book Color": light boxes drawn by the book are
+// made transparent and dark text is lifted (brightness mirrored, hue kept).
+var fixKey = '';
+function parseRgb(v){
+  var m = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+)\s*)?\)$/.exec(v || '');
+  if (!m) return null;
+  var r = +m[1], g = +m[2], b = +m[3];
+  return {r: r, g: g, b: b, a: m[4] === undefined ? 1 : +m[4], y: 0.299 * r + 0.587 * g + 0.114 * b};
+}
+ST.fixDark = function(){
+  var key = cfg.fixDark ? String(cfg.bg) : '';
+  if (key === fixKey) return;
+  fixKey = key;
+  var old = document.querySelectorAll('[data-st-fix]'), i;
+  for (i = 0; i < old.length; i++) {
+    var o = old[i], saved = o.getAttribute('data-st-fix');
+    if (saved === '-') o.removeAttribute('style'); else o.setAttribute('style', saved);
+    o.removeAttribute('data-st-fix');
+  }
+  if (!key || !document.body) return;
+  var els = document.body.querySelectorAll('*'), todo = [];
+  for (i = 0; i < els.length; i++) {
+    var el = els[i], tag = el.localName;
+    if (tag === 'img' || tag === 'video' || tag === 'audio' || tag === 'canvas') continue;
+    var cs = getComputedStyle(el), bg = parseRgb(cs.backgroundColor), fg = parseRgb(cs.color);
+    var lightBg = !!(bg && bg.a > 0.3 && bg.y > 170);
+    var lift = null;
+    if (fg && fg.y < 128) {
+      var shift = Math.round(255 - 2 * fg.y);
+      lift = 'rgba(' + [fg.r, fg.g, fg.b].map(function(c){ return Math.min(255, Math.round(c + shift)); }).join(',') + ',' + fg.a + ')';
+    }
+    if (lightBg || lift) todo.push([el, lightBg, lift]);
+  }
+  for (i = 0; i < todo.length; i++) {
+    var t = todo[i], e = t[0];
+    if (!e.hasAttribute('data-st-fix')) e.setAttribute('data-st-fix', e.hasAttribute('style') ? e.getAttribute('style') : '-');
+    if (t[1]) e.style.setProperty('background-color', 'transparent', 'important');
+    if (t[2]) e.style.setProperty('color', t[2], 'important');
+  }
+};
+
+// ---- dialogue highlighting (CSS Custom Highlight API: no DOM changes, so
+// saved highlight locators keep matching)
+var dlgRanges = null;
+var DLG_RE = /“[^“”]+?[”"]|„[^„“]+?[“"]|"[^"\n]+?"|«[^«»]+?»|「[^「」]+?」|『[^『』]+?』|‘(?:[^‘’]|’(?=\p{L})){1,300}?’(?!\p{L})/gu;
+var DLG_BLOCK = 'p,li,blockquote,dd,dt,h1,h2,h3,h4,h5,h6,td,th,figcaption,caption,div,section,article,aside,body';
+var DLG_SKIP = 'pre,code,kbd,samp,script,style,textarea,rt,rp';
+function locate(nodes, pos, isEnd){
+  for (var i = 0; i < nodes.length; i++) {
+    var nd = nodes[i];
+    if (isEnd ? pos <= nd.end : pos < nd.end) return {node: nd.node, off: pos - nd.start};
+  }
+  return null;
+}
+function scanDialogue(){
+  var out = [];
+  if (!document.body) return out;
+  var w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), n, blk = null, nodes = [], text = '';
+  function flush(){
+    if (nodes.length) {
+      var m; DLG_RE.lastIndex = 0;
+      while ((m = DLG_RE.exec(text))) {
+        var s = locate(nodes, m.index, false), e = locate(nodes, m.index + m[0].length, true);
+        if (s && e) { try { var r = document.createRange(); r.setStart(s.node, s.off); r.setEnd(e.node, e.off); out.push(r); } catch(x) {} }
+        if (m[0].length === 0) DLG_RE.lastIndex++;
+      }
+    }
+    nodes = []; text = '';
+  }
+  while ((n = w.nextNode())) {
+    var pe = n.parentElement;
+    if (!pe || pe.closest(DLG_SKIP)) continue;
+    var b = pe.closest(DLG_BLOCK);
+    if (b !== blk) { flush(); blk = b; }
+    nodes.push({node: n, start: text.length, end: text.length + n.nodeValue.length});
+    text += n.nodeValue;
+  }
+  flush();
+  return out;
+}
+ST.markDialogue = function(){
+  if (!window.CSS || !CSS.highlights || typeof Highlight === 'undefined') return;
+  if (!cfg.dialogue) { CSS.highlights.delete('st-dialogue'); return; }
+  if (!dlgRanges) dlgRanges = scanDialogue();
+  var h = new Highlight();
+  dlgRanges.forEach(function(r){ h.add(r); });
+  h.priority = 0;
+  CSS.highlights.set('st-dialogue', h);
+};
+
+// ---- reading ruler (visual only; taps pass straight through it)
+ST.updateRuler = function(){
+  var r = cfg.ruler, el = document.getElementById('st-ruler');
+  if (!r || !r.on) { if (el) el.parentNode.removeChild(el); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'st-ruler'; document.documentElement.appendChild(el); }
+  var top = Math.round(r.pos / 100 * H());
+  var base = 'position:fixed;left:0;right:0;pointer-events:none;z-index:2147483647;top:' + top + 'px;';
+  if (r.style === 'line') { el.style.cssText = base + 'height:' + r.thick + 'px;background:' + r.lineColor + ';'; return; }
+  var p = document.querySelector('p') || document.body;
+  var cs = getComputedStyle(p), lh = parseFloat(cs.lineHeight);
+  if (!(lh > 0)) lh = (parseFloat(cs.fontSize) || 16) * 1.4;
+  el.style.cssText = base + 'height:' + Math.round(lh * r.lines) + 'px;background:' + r.tint + ';box-shadow:0 0 0 100vmax ' + r.dim + ';';
+};
 window.addEventListener('resize', relayout);
 window.addEventListener('scroll', function(){ if (cfg.scroll) report(); }, {passive: true});
 
@@ -173,13 +395,14 @@ function rangeFromInfo(d){
 ST.setHighlights = function(list){
   hl = list || [];
   if (!window.CSS || !CSS.highlights || typeof Highlight === 'undefined') return;
-  CSS.highlights.clear();
+  var drop = []; CSS.highlights.forEach(function(v, k){ if (String(k).indexOf('st-hl-') === 0) drop.push(k); });
+  drop.forEach(function(k){ CSS.highlights.delete(k); });
   var by = {};
   hl.forEach(function(h){
     try { var r = rangeFromInfo(h.range); if (r) { h._r = r; (by[h.color] = by[h.color] || []).push(r); } } catch(e) {}
   });
   Object.keys(by).forEach(function(c){
-    var x = new Highlight(); by[c].forEach(function(r){ x.add(r); }); CSS.highlights.set('st-hl-' + c, x);
+    var x = new Highlight(); by[c].forEach(function(r){ x.add(r); }); x.priority = 1; CSS.highlights.set('st-hl-' + c, x);
   });
 };
 ST.clearSelection = function(){ var s = window.getSelection(); if (s) s.removeAllRanges(); };
@@ -269,9 +492,11 @@ document.addEventListener('click', function(e){
 ST.init = function(c){
   cfg = c.cfg;
   ensureViewport();
-  styleEl().textContent = c.css + '/*L*/' + layoutCss();
+  try { classifyBook(); } catch(e) {}
+  applyCss(c.css, c.cfg);
   ST.setFragments(c.fragments);
   var go = function(){
+    restyle();
     ST.setHighlights(c.highlights);
     if (c.activeFragment) ST.setClip(c.activeFragment, false);
     if (c.target) ST.goTo(c.target); else ST.goProg(0);
@@ -290,10 +515,6 @@ class FontFace {
 }
 
 const bundledFontFiles = [
-  FontFace('Literata', 'Literata-Regular.ttf'),
-  FontFace('Literata', 'Literata-Bold.ttf', '700'),
-  FontFace('Literata', 'Literata-Italic.ttf', '400', 'italic'),
-  FontFace('Literata', 'Literata-BoldItalic.ttf', '700', 'italic'),
   FontFace('Bookerly', 'Bookerly-Regular.ttf'),
   FontFace('Bookerly', 'Bookerly-Bold.ttf', '700'),
   FontFace('Bookerly', 'Bookerly-Italic.ttf', '400', 'italic'),
@@ -304,38 +525,188 @@ const bundledFontFiles = [
   FontFace('OpenDyslexic', 'OpenDyslexic-Bold-Italic.otf', '700', 'italic'),
 ];
 
+/// System fonts offered next to the bundled and custom ones. A name that is not
+/// installed simply falls through to the generic family at the end of the chain.
+const systemFontChoices = [
+  'Georgia', 'Palatino', 'Times New Roman', 'Noto Serif',
+  'Roboto', 'Noto Sans', 'Helvetica', 'Arial',
+  'Courier New', 'Consolas',
+];
+
 String _css(Color c, [double? alpha]) =>
     'rgba(${c.red},${c.green},${c.blue},${alpha ?? c.opacity})';
 
-/// Builds the theme / typography stylesheet from preferences.
+String _q(String family) =>
+    '"${family.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"';
+
+// Same filter Readest uses to turn near-white image backgrounds transparent.
+final _whiteTransparencyFilter = () {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg"><filter id="st-white-transparent" '
+      'color-interpolation-filters="sRGB"><feComponentTransfer>'
+      '<feFuncR type="linear" slope="255" intercept="-244"/>'
+      '<feFuncG type="linear" slope="255" intercept="-244"/>'
+      '<feFuncB type="linear" slope="255" intercept="-244"/></feComponentTransfer>'
+      '<feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 1 0 -2"/>'
+      '<feComposite in="SourceGraphic" operator="out"/></filter></svg>';
+  return 'url("data:image/svg+xml,${Uri.encodeComponent(svg)}#st-white-transparent")';
+}();
+
+/// True when any dialogue option is on (colour, text colour or weight).
+bool dialogueActive(Preferences p) =>
+    p.dialogueHighlight || p.dialogueTextColor.isNotEmpty || p.dialogueWeight != 'normal';
+
+/// Link colour for a theme: its own, or the app default.
+String themeLink(ColorTheme t) => t.link.isNotEmpty ? t.link : '#c2410c';
+
+const _inlineTags = 'a, b, em, i, strong, u, span, font, sup, sub, small, mark';
+
+/// Paragraph rules (Readest "Paragraph" section). With [Preferences.overrideLayout]
+/// every value is !important and beats the book; without it the rules only win
+/// where the book says nothing more specific.
+String _paragraphCss(Preferences p) {
+  final ov = p.overrideLayout ? '!important' : '';
+  final justify = p.alignment == 'justify';
+  final hy = p.hyphenation ? 'auto' : 'manual';
+  return '''
+html{--default-text-align:${justify ? 'justify' : 'start'};hanging-punctuation:allow-end last;orphans:2;widows:2}
+html,body{text-align:var(--default-text-align)}
+${justify ? 'html,body,p,li,blockquote,dd{text-wrap-style:auto!important}' : ''}
+[align="left"]{text-align:left}[align="right"]{text-align:right}
+[align="center"]{text-align:center}[align="justify"]{text-align:justify}
+body{line-height:unset}
+:is(hgroup,header) p{text-align:unset;hyphens:unset}
+p,blockquote,dd,div:not(:has(*:not($_inlineTags))){
+line-height:${p.lineHeight} $ov;
+word-spacing:${p.wordSpacing}px $ov;
+letter-spacing:${p.letterSpacing}px $ov;
+text-indent:${p.textIndent}em $ov;
+-webkit-hyphens:$hy $ov;hyphens:$hy $ov;
+-webkit-hyphenate-limit-before:3;-webkit-hyphenate-limit-after:2;-webkit-hyphenate-limit-lines:2;
+hanging-punctuation:allow-end last;widows:2}
+li{line-height:${p.lineHeight} $ov;-webkit-hyphens:$hy $ov;hyphens:$hy $ov;${p.overrideLayout ? 'margin-inline-end:unset!important;' : ''}}
+${p.overrideLayout ? '@layer list-indent{ul,ol{padding-inline-start:min(1.5em,40px)}}' : ''}
+p.aligned-center,blockquote.aligned-center,dd.aligned-center,div.aligned-center{text-align:center $ov}
+p.aligned-left,blockquote.aligned-left,dd.aligned-left,div.aligned-left{${justify && p.overrideLayout ? 'text-align:justify!important;' : ''}}
+p.aligned-right,blockquote.aligned-right,dd.aligned-right,div.aligned-right{text-align:right $ov}
+p.aligned-justify,blockquote.aligned-justify,dd.aligned-justify,div.aligned-justify{${!justify && p.overrideLayout ? 'text-align:initial!important;' : ''}}
+p.leading-image{text-indent:initial!important}
+blockquote[align="center"],div[align="center"],p[align="center"],dd[align="center"],
+p.aligned-center,blockquote.aligned-center,dd.aligned-center,div.aligned-center,
+li p,ol p,ul p,td p{text-indent:initial!important}
+p${p.overrideLayout ? ',blockquote:not(:has(*:not($_inlineTags)))' : ''}{
+margin-top:${p.paragraphMargin}em $ov;margin-bottom:${p.paragraphMargin}em $ov;
+margin-left:unset $ov;margin-right:unset $ov}
+${p.overrideLayout ? 'div{margin-top:${p.paragraphMargin}em!important;margin-bottom:${p.paragraphMargin}em!important}' : ''}
+p>font:only-child{display:flow-root}
+div.left *,p.left *{text-align:left}div.right *,p.right *{text-align:right}
+div.center *,p.center *{text-align:center}div.justify *,p.justify *{text-align:justify}
+.nonindent,.noindent{text-indent:unset!important}
+''';
+}
+
+/// Builds the whole theme / typography stylesheet from preferences. Page layout
+/// (margins, columns) is handled by the injected script, not here.
 String buildReaderCss(Preferences p, ColorTheme theme) {
-  final fg = theme.foreground, bg = theme.background;
+  final fg = theme.foreground, bg = theme.background, dark = theme.isDark;
+  final hasImage = p.bgImage.isNotEmpty;
+  final link = themeLink(theme);
   final b = StringBuffer();
+
+  // ---- fonts
   for (final f in bundledFontFiles) {
     b.write("@font-face{font-family:'${f.family}';src:url('$kFontRoute${f.file}');font-weight:${f.weight};font-style:${f.style}}");
   }
   for (final f in p.customFonts) {
     b.write("@font-face{font-family:'${f['name']}';src:url('$kFontRoute${Uri.encodeComponent(f['filename']!)}')}");
   }
-  b.write('html{font-size:${(p.scale * 100).round()}%!important;background:$bg!important;color:$fg!important}');
-  b.write('body{background:$bg!important;color:$fg!important;line-height:${p.lineHeight}!important;'
-      'text-align:${p.alignment}!important;'
-      '${p.fontFamily == 'Original' ? '' : "font-family:'${p.fontFamily}',Georgia,serif!important;"}'
-      '-webkit-text-size-adjust:none;hyphens:auto}');
-  if (p.fontFamily != 'Original') {
-    b.write("body *{font-family:'${p.fontFamily}',Georgia,serif!important}");
+  final ovf = p.overrideFont ? '!important' : '';
+  b.write('html{--st-serif:${_q(p.serifFont)},Georgia,"Times New Roman",serif;'
+      '--st-sans:${_q(p.sansFont)},Roboto,"Noto Sans",Helvetica,Arial,sans-serif;'
+      '--st-mono:${_q(p.monoFont)},"Courier New",Consolas,monospace;'
+      '--st-default:var(${p.defaultFont == 'sans-serif' ? '--st-sans' : '--st-serif'});'
+      'color-scheme:${dark ? 'dark' : 'light'}}');
+  b.write('html{font-size:${(p.scale * 100).round()}%!important}');
+  b.write('html,body{font-weight:${p.fontWeight};-webkit-text-size-adjust:none;text-size-adjust:none}');
+  // Zero specificity: any font the book names, even on <html>, still wins unless overriding.
+  b.write(':where(html){font-family:var(--st-default) $ovf}');
+  b.write('${p.overrideFont ? 'html body :is(pre,code,kbd)' : ':where(pre,code,kbd)'}'
+      '{font-family:var(--st-mono) $ovf;font-variant-ligatures:none}');
+  if (p.overrideFont) {
+    b.write('html body{font-family:var(--st-default)!important}');
+    // revert = drop every font-family the book declared, so text inherits ours.
+    b.write('body *:not(pre,code,kbd,.code):not(pre *,code *,kbd *,.code *){font-family:revert!important}');
+    b.write('p,li,div,pre,dd{font-size:1rem!important}');
   }
-  b.write('body *{color:inherit!important;background-color:transparent!important}');
-  b.write('a,a *{color:#c2410c!important;text-decoration:none}');
+
+  // ---- colours
+  b.write('html{background-color:${hasImage ? 'transparent' : bg}${hasImage || p.overrideColor ? '!important' : ''};'
+      'color:$fg${p.overrideColor ? '!important' : ''}}');
+  b.write('body{color:$fg${p.overrideColor ? '!important' : ''}'
+      '${p.overrideColor || dark || hasImage ? ';background-color:transparent!important' : ''}}');
+  if (p.overrideColor) {
+    b.write('body *{color:inherit!important;background-color:transparent!important;border-color:$fg!important}');
+    b.write('a:any-link,a:any-link *{color:$link!important}');
+  } else if (dark) {
+    b.write('a:any-link{color:${theme.link.isNotEmpty ? theme.link : 'lightblue'}}');
+  }
+  b.write('a:any-link:where(:not(:hover)){text-decoration:none}');
   b.write('::selection{background:rgba(120,120,255,.35)}');
   highlightColors.forEach((name, c) {
-    b.write('::highlight(st-hl-$name){background-color:${_css(c, .3)};color:inherit}');
+    b.write('::highlight(st-hl-$name){background-color:${_css(c, p.highlightOpacity)};color:inherit}');
   });
-  final ra = highlightColors[p.readaloudColor] ?? highlightColors['yellow']!;
-  if (p.readaloudStyle == 'underline') {
-    b.write('.st-ra{text-decoration:underline!important;text-decoration-color:${_css(ra, .9)}!important;text-decoration-thickness:3px!important;text-underline-offset:3px}');
-  } else {
-    b.write('.st-ra,.st-ra *{background-color:${_css(ra, .3)}!important;border-radius:3px}');
+
+  // ---- images
+  final filters = <String>[
+    if (p.transparentImageBg) _whiteTransparencyFilter,
+    if (dark && p.invertImagesInDark) 'invert(100%)',
+  ];
+  if (filters.isNotEmpty) {
+    b.write('img,svg image{filter:${filters.join(' ')}}');
   }
+  if (p.transparentImageBg) {
+    b.write('img,svg image{mix-blend-mode:normal!important;background-color:transparent!important}');
+  }
+
+  // ---- paragraphs
+  if (!p.useBookLayout) b.write(_paragraphCss(p));
+
+  // ---- dialogue (the script paints these ranges with ::highlight(st-dialogue))
+  if (dialogueActive(p)) {
+    final base = p.dialogueColor.isNotEmpty ? parseHex(p.dialogueColor) : parseHex(link);
+    final textColor = p.dialogueTextColor.isNotEmpty ? p.dialogueTextColor : null;
+    final stroke = switch (p.dialogueWeight) {
+      'slightly-heavier' => '-webkit-text-stroke:0.2px ${textColor ?? fg};',
+      'bold' => '-webkit-text-stroke:0.5px ${textColor ?? fg};',
+      _ => '',
+    };
+    b.write('::highlight(st-dialogue){'
+        '${p.dialogueHighlight ? 'background-color:${_css(base, .22)};' : ''}'
+        '${textColor != null ? 'color:$textColor;' : ''}$stroke}');
+    if (p.dialogueItalic) {
+      b.write(':is(i,em){${p.dialogueHighlight ? 'background-color:${_css(base, .22)}!important;' : ''}'
+          '${textColor != null ? 'color:$textColor!important;' : ''}'
+          'border-radius:.2em;box-decoration-break:clone;-webkit-box-decoration-break:clone}');
+    }
+  }
+
+  // ---- read-aloud highlight
+  final ra = p.readaloudCustomColor.isNotEmpty
+      ? parseHex(p.readaloudCustomColor, fallback: highlightColors['yellow']!)
+      : (highlightColors[p.readaloudColor] ?? highlightColors['yellow']!);
+  switch (p.readaloudStyle) {
+    case 'underline':
+      b.write('.st-ra{text-decoration:underline!important;text-decoration-color:${_css(ra, .9)}!important;text-decoration-thickness:3px!important;text-underline-offset:3px}');
+    case 'strikethrough':
+      b.write('.st-ra{text-decoration:line-through!important;text-decoration-color:${_css(ra, .9)}!important;text-decoration-thickness:2px!important}');
+    case 'squiggly':
+      b.write('.st-ra{text-decoration:underline wavy!important;text-decoration-color:${_css(ra, .9)}!important;text-decoration-thickness:2px!important;text-underline-offset:3px}');
+    case 'outline':
+      b.write('.st-ra{outline:2px solid ${_css(ra, .9)};outline-offset:1px;border-radius:3px}');
+    default:
+      b.write('.st-ra,.st-ra *{background-color:${_css(ra, .3)}!important;border-radius:3px}');
+  }
+
+  // ---- the person's own stylesheet goes last so it can override the above
+  if (p.customCss.trim().isNotEmpty) b.write('\n${p.customCss}\n');
   return b.toString();
 }
