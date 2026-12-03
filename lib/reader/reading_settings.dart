@@ -14,6 +14,7 @@ import 'reader_js.dart' show systemFontChoices;
 
 /// Every font the pickers offer: bundled, imported, then common system fonts.
 List<String> fontChoices(Preferences p) => {
+      'EB Garamond',
       'Bookerly',
       'OpenDyslexic',
       ...p.customFonts.map((f) => f['name']!),
@@ -189,7 +190,7 @@ class _ReadingSettingsSheetState extends ConsumerState<ReadingSettingsSheet> {
             ),
             Expanded(child: _HexField(value: value, onChanged: onChanged)),
             if (value.isNotEmpty)
-              IconButton(icon: const Icon(Icons.close, size: 18), tooltip: 'Use default', onPressed: () => onChanged('')),
+              IconButton(icon: const Icon(Icons.close_rounded, size: 18), tooltip: 'Use default', onPressed: () => onChanged('')),
           ]),
         );
 
@@ -229,7 +230,7 @@ class _ReadingSettingsSheetState extends ConsumerState<ReadingSettingsSheet> {
       ListTile(
         contentPadding: EdgeInsets.zero,
         title: const Text('Custom fonts'),
-        trailing: const Icon(Icons.chevron_right),
+        trailing: const Icon(Icons.chevron_right_rounded),
         onTap: () {
           final router = GoRouter.of(context);
           Navigator.pop(context);
@@ -287,7 +288,7 @@ class _ReadingSettingsSheetState extends ConsumerState<ReadingSettingsSheet> {
         contentPadding: EdgeInsets.zero,
         title: const Text('Custom themes'),
         subtitle: const Text('Text, background and link colours'),
-        trailing: const Icon(Icons.chevron_right),
+        trailing: const Icon(Icons.chevron_right_rounded),
         onTap: () {
           final router = GoRouter.of(context);
           Navigator.pop(context);
@@ -338,7 +339,7 @@ class _ReadingSettingsSheetState extends ConsumerState<ReadingSettingsSheet> {
                 child: CircleAvatar(
                   radius: 14,
                   backgroundColor: e.value,
-                  child: p.readaloudCustomColor.isEmpty && p.readaloudColor == e.key ? const Icon(Icons.check, size: 16, color: Colors.black) : null,
+                  child: p.readaloudCustomColor.isEmpty && p.readaloudColor == e.key ? const Icon(Icons.check_rounded, size: 16, color: Colors.black) : null,
                 ),
               ),
           ]),
@@ -398,7 +399,7 @@ class _ReadingSettingsSheetState extends ConsumerState<ReadingSettingsSheet> {
         contentPadding: EdgeInsets.zero,
         title: const Text('Edit custom CSS'),
         subtitle: Text(p.customCss.trim().isEmpty ? 'Not set' : '${p.customCss.trim().split('\n').length} line(s)'),
-        trailing: const Icon(Icons.chevron_right),
+        trailing: const Icon(Icons.chevron_right_rounded),
         onTap: () => _editCss(p.customCss),
       ),
     ];
@@ -427,7 +428,7 @@ class _ReadingSettingsSheetState extends ConsumerState<ReadingSettingsSheet> {
         ...tabs[_tab],
         const SizedBox(height: 16),
         OutlinedButton.icon(
-          icon: const Icon(Icons.restart_alt),
+          icon: const Icon(Icons.restart_alt_rounded),
           label: const Text('Reset reading style'),
           onPressed: () => set((x) => x.resetReaderStyle()),
         ),

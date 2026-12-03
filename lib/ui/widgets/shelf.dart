@@ -15,7 +15,7 @@ class DownloadBadge extends ConsumerWidget {
     final d = ref.watch(downloadsProvider);
     final has = BookFormat.values.any((f) => book.has(f) && (d['${book.uuid}|${f.apiName}']?.done ?? false));
     if (!has) return const SizedBox.shrink();
-    return const Icon(Icons.download_done, size: 16);
+    return const Icon(Icons.download_done_rounded, size: 16);
   }
 }
 
@@ -58,7 +58,7 @@ class Shelf extends StatelessWidget {
           onTap: route == null ? null : () => context.push(route!),
           child: Row(children: [
             Expanded(child: Text(label, style: Theme.of(context).textTheme.titleLarge)),
-            if (route != null) const Icon(Icons.chevron_right),
+            if (route != null) const Icon(Icons.chevron_right_rounded),
           ]),
         ),
       ),

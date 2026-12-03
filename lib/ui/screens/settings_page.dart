@@ -9,6 +9,8 @@ import 'package:path/path.dart' as p;
 import '../../core/theme.dart';
 import '../../models/prefs.dart';
 import '../../providers/providers.dart';
+import '../../models/book.dart';
+import '../widgets/speed_control.dart';
 import '../../reader/reader_page.dart' show ensureFontsDir;
 
 class SettingsPage extends ConsumerWidget {
@@ -29,9 +31,9 @@ class SettingsPage extends ConsumerWidget {
             title: Text(Uri.parse(s.baseUrl).host),
             subtitle: Text(s.username ?? ''),
             trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-              IconButton(icon: const Icon(Icons.login), tooltip: 'Log in again', onPressed: () => context.push('/server?uuid=${s.uuid}')),
+              IconButton(icon: const Icon(Icons.login_rounded), tooltip: 'Log in again', onPressed: () => context.push('/server?uuid=${s.uuid}')),
               IconButton(
-                icon: const Icon(Icons.delete_outline),
+                icon: const Icon(Icons.delete_outline_rounded),
                 onPressed: () async {
                   final ok = await showDialog<bool>(
                     context: context,
@@ -46,7 +48,7 @@ class SettingsPage extends ConsumerWidget {
               ),
             ]),
           ),
-        ListTile(leading: const Icon(Icons.add), title: const Text('Add server'), onTap: () => context.push('/server')),
+        ListTile(leading: const Icon(Icons.add_rounded), title: const Text('Add server'), onTap: () => context.push('/server')),
         const Divider(),
         const _Header('Appearance'),
         ListTile(
@@ -73,10 +75,18 @@ class SettingsPage extends ConsumerWidget {
             onChanged: (v) => set((x) => x.copyWith(darkTheme: v)),
           ),
         ),
-        ListTile(title: const Text('Custom themes'), trailing: const Icon(Icons.chevron_right), onTap: () => context.push('/custom-theme')),
-        ListTile(title: const Text('Custom fonts'), trailing: const Icon(Icons.chevron_right), onTap: () => context.push('/custom-fonts')),
+        ListTile(title: const Text('Custom themes'), trailing: const Icon(Icons.chevron_right_rounded), onTap: () => context.push('/custom-theme')),
+        ListTile(title: const Text('Custom fonts'), trailing: const Icon(Icons.chevron_right_rounded), onTap: () => context.push('/custom-fonts')),
         const Divider(),
         const _Header('Playback'),
+        ListTile(
+          title: const Text('Audiobook speed'),
+          subtitle: SpeedControl(value: prefs.audioSpeed, onChanged: (v) => applySpeed(ref, BookFormat.audiobook, v)),
+        ),
+        ListTile(
+          title: const Text('Readaloud speed'),
+          subtitle: SpeedControl(value: prefs.readaloudSpeed, onChanged: (v) => applySpeed(ref, BookFormat.readaloud, v)),
+        ),
         SwitchListTile(title: const Text('Automatic rewind'), value: prefs.rewindEnabled, onChanged: (v) => set((x) => x.copyWith(rewindEnabled: v))),
         if (prefs.rewindEnabled) ...[
           ListTile(
@@ -90,7 +100,7 @@ class SettingsPage extends ConsumerWidget {
         ],
         const Divider(),
         const _Header('Support'),
-        ListTile(title: const Text('Logs'), trailing: const Icon(Icons.chevron_right), onTap: () => context.push('/log')),
+        ListTile(title: const Text('Logs'), trailing: const Icon(Icons.chevron_right_rounded), onTap: () => context.push('/log')),
         const ListTile(title: Text('Storyteller'), subtitle: Text('Flutter client 2.12.0')),
       ]),
     );
@@ -125,7 +135,7 @@ class CustomThemesPage extends ConsumerWidget {
     final prefs = ref.watch(prefsProvider);
     return Scaffold(
       appBar: AppBar(title: const Text('Custom themes'), actions: [
-        IconButton(icon: const Icon(Icons.add), onPressed: () => _edit(context, ref, null)),
+        IconButton(icon: const Icon(Icons.add_rounded), onPressed: () => _edit(context, ref, null)),
       ]),
       body: ListView(children: [
         for (final t in prefs.colorThemes)
@@ -137,7 +147,7 @@ class CustomThemesPage extends ConsumerWidget {
             trailing: Preferences.defaultThemes.any((d) => d.name == t.name)
                 ? null
                 : IconButton(
-                    icon: const Icon(Icons.delete_outline),
+                    icon: const Icon(Icons.delete_outline_rounded),
                     onPressed: () => ref.read(prefsProvider.notifier).update((x) => x.copyWith(colorThemes: x.colorThemes.where((e) => e.name != t.name).toList())),
                   ),
           ),
@@ -194,7 +204,7 @@ class CustomFontsPage extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Custom fonts'), actions: [
         IconButton(
-          icon: const Icon(Icons.add),
+          icon: const Icon(Icons.add_rounded),
           onPressed: () async {
             final r = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['ttf', 'otf']);
             final path = (r == null || r.isEmpty) ? null : r.first.path;
@@ -216,7 +226,7 @@ class CustomFontsPage extends ConsumerWidget {
                   title: Text(f['name']!),
                   subtitle: Text(f['filename']!),
                   trailing: IconButton(
-                    icon: const Icon(Icons.delete_outline),
+                    icon: const Icon(Icons.delete_outline_rounded),
                     onPressed: () async {
                       final dir = await ensureFontsDir();
                       final file = File(p.join(dir, f['filename']!));

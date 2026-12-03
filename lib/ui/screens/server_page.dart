@@ -97,7 +97,7 @@ class _ServerPageState extends ConsumerState<ServerPage> {
         const SizedBox(height: 16),
         FilledButton(onPressed: _busy ? null : _login, child: _busy ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Login')),
         const SizedBox(height: 8),
-        TextButton.icon(onPressed: () => setState(() => _scanning = !_scanning), icon: const Icon(Icons.photo_camera_outlined), label: const Text('Add server with QR')),
+        TextButton.icon(onPressed: () => setState(() => _scanning = !_scanning), icon: const Icon(Icons.photo_camera_rounded), label: const Text('Add server with QR')),
         if (_scanning) ...[
           const Text('Scan the QR code from your server’s /device/start page.'),
           const SizedBox(height: 8),

@@ -63,7 +63,7 @@ class _NavigationSheetState extends ConsumerState<NavigationSheet> {
                           return ListTile(
                             title: Text(loc.title ?? loc.href),
                             subtitle: Text('${((loc.totalProgression ?? 0) * 100).round()}%'),
-                            trailing: IconButton(icon: const Icon(Icons.delete_outline), onPressed: () async { await db.deleteBookmark(b['uuid'] as String); _reload(); }),
+                            trailing: IconButton(icon: const Icon(Icons.delete_outline_rounded), onPressed: () async { await db.deleteBookmark(b['uuid'] as String); _reload(); }),
                             onTap: () { Navigator.pop(context); widget.onGoToLocator(loc); },
                           );
                         }),
@@ -77,7 +77,7 @@ class _NavigationSheetState extends ConsumerState<NavigationSheet> {
                           return ListTile(
                             title: Text(loc.highlightText ?? '', maxLines: 3, overflow: TextOverflow.ellipsis),
                             subtitle: Text(loc.title ?? ''),
-                            trailing: IconButton(icon: const Icon(Icons.delete_outline), onPressed: () async { await db.deleteHighlight(h['uuid'] as String); _reload(); }),
+                            trailing: IconButton(icon: const Icon(Icons.delete_outline_rounded), onPressed: () async { await db.deleteHighlight(h['uuid'] as String); _reload(); }),
                             onTap: () { Navigator.pop(context); widget.onGoToLocator(loc); },
                           );
                         }),

@@ -27,13 +27,13 @@ class BookPage extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(actions: [
-        IconButton(icon: const Icon(Icons.refresh), onPressed: () => ref.read(libraryProvider.notifier).refreshBook(book)),
+        IconButton(icon: const Icon(Icons.refresh_rounded), onPressed: () => ref.read(libraryProvider.notifier).refreshBook(book)),
       ]),
       body: ListView(padding: const EdgeInsets.all(20), children: [
         Center(
           child: Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
-            if (book.hasEbook || book.hasReadaloud) BookCover(book: book, width: 150),
-            if (book.hasAudiobook) ...[const SizedBox(width: 12), BookCover(book: book, audio: true, width: 150)],
+            if (book.hasEbook || book.hasReadaloud) _tappableCover(context, ref, book, book.hasEbook ? BookFormat.ebook : BookFormat.readaloud, 150),
+            if (book.hasAudiobook) ...[const SizedBox(width: 12), _tappableCover(context, ref, book, BookFormat.audiobook, 150)],
           ]),
         ),
         const SizedBox(height: 20),
@@ -111,15 +111,15 @@ class _FormatCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final dls = ref.read(downloadsProvider.notifier);
     final icon = switch (format) {
-      BookFormat.readaloud => Icons.record_voice_over,
-      BookFormat.ebook => Icons.menu_book,
-      BookFormat.audiobook => Icons.headphones,
+      BookFormat.readaloud => Icons.record_voice_over_rounded,
+      BookFormat.ebook => Icons.menu_book_rounded,
+      BookFormat.audiobook => Icons.headphones_rounded,
     };
     Widget trailing;
     if (info.active) {
       trailing = Row(mainAxisSize: MainAxisSize.min, children: [
         SizedBox(width: 28, height: 28, child: CircularProgressIndicator(value: info.progress == 0 ? null : info.progress, strokeWidth: 3)),
-        IconButton(icon: const Icon(Icons.close), onPressed: () => dls.cancel(book, format)),
+        IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => dls.cancel(book, format)),
       ]);
     } else if (info.done) {
       trailing = Row(mainAxisSize: MainAxisSize.min, children: [
@@ -128,7 +128,7 @@ class _FormatCard extends ConsumerWidget {
           child: Text(format == BookFormat.audiobook ? 'Listen' : 'Read'),
         ),
         IconButton(
-          icon: const Icon(Icons.delete_outline),
+          icon: const Icon(Icons.delete_outline_rounded),
           onPressed: () async {
             final ok = await showDialog<bool>(
               context: context,
@@ -144,7 +144,7 @@ class _FormatCard extends ConsumerWidget {
       ]);
     } else {
       trailing = FilledButton.tonalIcon(
-        icon: Icon(info.status == 'ERROR' ? Icons.refresh : Icons.download),
+        icon: Icon(info.status == 'ERROR' ? Icons.refresh_rounded : Icons.download_rounded),
         label: Text(info.status == 'ERROR' ? 'Retry' : 'Download'),
         onPressed: () => dls.start(book, format),
       );
@@ -164,4 +164,22 @@ class _FormatCard extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// A cover that opens its format: audiobook cover -> player, ebook cover ->
+/// reader. If that format is not downloaded yet it starts the download.
+Widget _tappableCover(BuildContext context, WidgetRef ref, Book book, BookFormat format, double width) {
+  return GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    onTap: () {
+      final info = ref.read(downloadsProvider)['${book.uuid}|${format.apiName}'];
+      if (info != null && info.done) {
+        context.push(format == BookFormat.audiobook ? '/listen/${book.uuid}' : '/read/${book.uuid}?format=${format.apiName}');
+      } else {
+        if (info == null || !info.active) ref.read(downloadsProvider.notifier).start(book, format);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Downloading the ${format.label.toLowerCase()} first\u2026')));
+      }
+    },
+    child: BookCover(book: book, audio: format == BookFormat.audiobook, width: width),
+  );
 }

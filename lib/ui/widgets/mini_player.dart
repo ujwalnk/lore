@@ -40,11 +40,11 @@ class MiniPlayer extends ConsumerWidget {
                     Text(st.track?.title ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall),
                   ]),
                 ),
-                IconButton(icon: const Icon(Icons.replay_10), onPressed: () => ctl.skip(-15)),
+                IconButton(icon: const Icon(Icons.replay_10_rounded), onPressed: () => ctl.skip(-15)),
                 st.loading
                     ? const Padding(padding: EdgeInsets.all(12), child: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)))
-                    : IconButton(iconSize: 32, icon: Icon(st.playing ? Icons.pause_circle : Icons.play_circle), onPressed: ctl.toggle),
-                IconButton(icon: const Icon(Icons.forward_10), onPressed: () => ctl.skip(15)),
+                    : IconButton(iconSize: 32, icon: Icon(st.playing ? Icons.pause_circle_rounded : Icons.play_circle_rounded), onPressed: ctl.toggle),
+                IconButton(icon: const Icon(Icons.forward_10_rounded), onPressed: () => ctl.skip(15)),
               ]),
             ),
           ]),

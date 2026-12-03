@@ -515,6 +515,10 @@ class FontFace {
 }
 
 const bundledFontFiles = [
+  FontFace('EB Garamond', 'EBGaramond-Regular.ttf'),
+  FontFace('EB Garamond', 'EBGaramond-Bold.ttf', '700'),
+  FontFace('EB Garamond', 'EBGaramond-Italic.ttf', '400', 'italic'),
+  FontFace('EB Garamond', 'EBGaramond-BoldItalic.ttf', '700', 'italic'),
   FontFace('Bookerly', 'Bookerly-Regular.ttf'),
   FontFace('Bookerly', 'Bookerly-Bold.ttf', '700'),
   FontFace('Bookerly', 'Bookerly-Italic.ttf', '400', 'italic'),

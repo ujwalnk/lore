@@ -24,6 +24,7 @@ import '../models/locator.dart';
 import '../models/prefs.dart';
 import '../providers/providers.dart';
 import '../ui/widgets/mini_player.dart';
+import '../ui/widgets/speed_control.dart';
 import 'navigation_sheet.dart';
 import 'reader_js.dart';
 import 'reading_settings.dart';
@@ -421,7 +422,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
               ),
           ])),
           ListTile(
-            leading: const Icon(Icons.delete_outline),
+            leading: const Icon(Icons.delete_outline_rounded),
             title: const Text('Remove highlight'),
             onTap: () async {
               await db.deleteHighlight(id);
@@ -571,11 +572,11 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
         child: SafeArea(
           bottom: false,
           child: Row(children: [
-            IconButton(icon: Icon(Icons.arrow_back, color: fg), onPressed: () => context.pop()),
+            IconButton(icon: Icon(Icons.arrow_back_rounded, color: fg), onPressed: () => context.pop()),
             Expanded(child: Text(_book!.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: fg, fontWeight: FontWeight.w600))),
-            IconButton(icon: Icon(Icons.bookmark_add_outlined, color: fg), onPressed: _addBookmark),
-            IconButton(icon: Icon(Icons.format_list_bulleted, color: fg), onPressed: _openNavigation),
-            IconButton(icon: Icon(Icons.text_fields, color: fg), onPressed: _openSettings),
+            IconButton(icon: Icon(Icons.bookmark_add_rounded, color: fg), onPressed: _addBookmark),
+            IconButton(icon: Icon(Icons.format_list_bulleted_rounded, color: fg), onPressed: _openNavigation),
+            IconButton(icon: Icon(Icons.text_fields_rounded, color: fg), onPressed: _openSettings),
           ]),
         ),
       ),
@@ -612,22 +613,21 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
               ]),
             if (_isReadaloud)
               Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-                IconButton(icon: Icon(Icons.replay_10, color: fg), onPressed: mine ? () => ctl.skip(-15) : null),
+                IconButton(icon: Icon(Icons.replay_10_rounded, color: fg), onPressed: mine ? () => ctl.skip(-15) : null),
                 IconButton(
                   iconSize: 40,
-                  icon: Icon(mine && player.playing ? Icons.pause_circle_filled : Icons.play_circle_filled, color: fg),
+                  icon: Icon(mine && player.playing ? Icons.pause_circle_filled_rounded : Icons.play_circle_filled_rounded, color: fg),
                   onPressed: _togglePlay,
                 ),
-                IconButton(icon: Icon(Icons.forward_10, color: fg), onPressed: mine ? () => ctl.skip(15) : null),
+                IconButton(icon: Icon(Icons.forward_10_rounded, color: fg), onPressed: mine ? () => ctl.skip(15) : null),
                 if (mine)
-                  PopupMenuButton<double>(
-                    child: Padding(padding: const EdgeInsets.all(8), child: Text('${player.speed}x', style: TextStyle(color: fg))),
-                    onSelected: ctl.setSpeed,
-                    itemBuilder: (_) => [for (final s in [.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5]) PopupMenuItem(value: s, child: Text('${s}x'))],
+                  GestureDetector(
+                    onTap: () => showModalBottomSheet(context: context, builder: (_) => const SpeedSheet()),
+                    child: Padding(padding: const EdgeInsets.all(8), child: Text('${player.speed.toStringAsFixed(2)}\u00d7', style: TextStyle(color: fg))),
                   ),
                 if (mine)
                   PopupMenuButton<int>(
-                    icon: Icon(Icons.bedtime_outlined, color: fg),
+                    icon: Icon(Icons.bedtime_rounded, color: fg),
                     tooltip: player.sleepLeft != null ? fmtDuration(player.sleepLeft!) : 'Sleep timer',
                     onSelected: (m) => ctl.setSleepTimer(m == 0 ? null : Duration(minutes: m)),
                     itemBuilder: (_) => [const PopupMenuItem(value: 0, child: Text('Off')), for (final m in [5, 10, 15, 30, 45, 60]) PopupMenuItem(value: m, child: Text('$m min'))],
@@ -653,7 +653,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
               for (final e in highlightColors.entries)
                 GestureDetector(onTap: () => _highlightSelection(e.key), child: CircleAvatar(radius: 14, backgroundColor: e.value)),
               IconButton(
-                icon: const Icon(Icons.copy),
+                icon: const Icon(Icons.copy_rounded),
                 onPressed: () {
                   Clipboard.setData(ClipboardData(text: _selection!['text'] as String));
                   _web?.evaluateJavascript(source: 'ST.clearSelection()');

@@ -311,7 +311,10 @@ class PlayerController extends Notifier<PlayerState> {
   Duration get overallDuration => state.tracks.fold(Duration.zero, (a, t) => a + t.duration);
 
   Future<void> setSpeed(double s) async {
+    s = (s.clamp(0.5, 3.0).toDouble() * 100).round() / 100; // 0.01 steps
     await player.setSpeed(s);
+    // Time-stretching keeps pitch; pin it explicitly where the platform allows.
+    try { await player.setPitch(1.0); } catch (_) {}
     state = state.copyWith(speed: s);
     ref.read(prefsProvider.notifier).update((p) => state.format == BookFormat.readaloud ? p.copyWith(readaloudSpeed: s) : p.copyWith(audioSpeed: s));
   }
