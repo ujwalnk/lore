@@ -1,0 +1,83 @@
+name: storyteller
+description: Storyteller mobile client (Flutter port) - ebooks, audiobooks and synced readalouds.
+publish_to: "none"
+version: 2.12.0+1
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+  flutter: ">=3.22.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # state + navigation
+  flutter_riverpod: ^2.6.1
+  go_router: ^14.6.2
+
+  # networking / auth
+  dio: ^5.7.0
+  flutter_secure_storage: ^9.2.2
+  flutter_web_auth_2: ^4.1.0
+  jwt_decoder: ^2.0.1
+  mobile_scanner: ^6.0.2
+
+  # storage
+  sqflite: ^2.4.1
+  path: ^1.9.0
+  path_provider: ^2.1.5
+  file_picker: ^8.1.6
+
+  # epub / archives
+  archive: ^3.6.1
+  xml: ^6.5.0
+  flutter_inappwebview: ^6.1.5
+
+  # audio
+  just_audio: ^0.9.42
+  just_audio_background: ^0.0.1-beta.14
+  audio_session: ^0.1.21
+
+  # ui helpers
+  cached_network_image: ^3.4.1
+  wakelock_plus: ^1.2.8
+  url_launcher: ^6.3.1
+  intl: ^0.19.0
+  collection: ^1.18.0
+  uuid: ^4.5.1
+  logger: ^2.4.0
+  cupertino_icons: ^1.0.8
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/images/
+  fonts:
+    - family: Bookerly
+      fonts:
+        - asset: assets/fonts/Bookerly-Regular.ttf
+        - asset: assets/fonts/Bookerly-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/Bookerly-Italic.ttf
+          style: italic
+        - asset: assets/fonts/Bookerly-BoldItalic.ttf
+          weight: 700
+          style: italic
+    - family: OpenDyslexic
+      fonts:
+        - asset: assets/fonts/OpenDyslexic-Regular.otf
+        - asset: assets/fonts/OpenDyslexic-Bold.otf
+          weight: 700
+        - asset: assets/fonts/OpenDyslexic-Italic.otf
+          style: italic
+        - asset: assets/fonts/OpenDyslexic-Bold-Italic.otf
+          weight: 700
+          style: italic
+    - family: YoungSerif
+      fonts:
+        - asset: assets/fonts/YoungSerif.ttf

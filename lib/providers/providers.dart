@@ -1,0 +1,320 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:jwt_decoder/jwt_decoder.dart';
+import 'package:logger/logger.dart';
+import 'package:uuid/uuid.dart';
+
+import '../data/api_client.dart';
+import '../data/db.dart';
+import '../data/download_service.dart';
+import '../models/book.dart';
+import '../models/locator.dart';
+import '../models/prefs.dart';
+
+const _uuid = Uuid();
+String newUuid() => _uuid.v4();
+
+// ---------------------------------------------------------------- logging
+class LogBuffer extends LogOutput {
+  static final lines = <String>[];
+  @override
+  void output(OutputEvent event) {
+    lines.addAll(event.lines);
+    if (lines.length > 500) lines.removeRange(0, lines.length - 500);
+  }
+}
+
+final log = Logger(printer: SimplePrinter(printTime: true, colors: false), output: LogBuffer());
+
+// ------------------------------------------------------------ foundations
+final dbProvider = Provider<AppDb>((ref) => throw UnimplementedError());
+final initialPrefsProvider = Provider<Preferences>((ref) => const Preferences());
+final secureProvider = Provider((ref) => const FlutterSecureStorage());
+final downloadServiceProvider = Provider((ref) => DownloadService(ref.watch(dbProvider)));
+
+// ------------------------------------------------------------------ prefs
+class PrefsNotifier extends Notifier<Preferences> {
+  @override
+  Preferences build() => ref.read(initialPrefsProvider);
+  void update(Preferences Function(Preferences) f) {
+    state = f(state);
+    ref.read(dbProvider).savePrefs(state);
+  }
+}
+
+final prefsProvider = NotifierProvider<PrefsNotifier, Preferences>(PrefsNotifier.new);
+
+// ---------------------------------------------------------------- servers
+class ServerInfo {
+  final String uuid, baseUrl;
+  final String? username;
+  ServerInfo(this.uuid, this.baseUrl, this.username);
+}
+
+class ServersNotifier extends Notifier<List<ServerInfo>> {
+  @override
+  List<ServerInfo> build() {
+    _load();
+    return [];
+  }
+
+  Future<void> _load() async {
+    final rows = await ref.read(dbProvider).servers();
+    state = rows
+        .map((r) => ServerInfo(r['uuid'] as String, r['baseUrl'] as String, r['username'] as String?))
+        .toList();
+    if (state.isNotEmpty) ref.read(libraryProvider.notifier).refresh();
+  }
+
+  Future<String?> token(String serverUuid) =>
+      ref.read(secureProvider).read(key: 'server.$serverUuid.token');
+
+  Future<ApiClient> api(String serverUuid) async {
+    final s = state.firstWhere((e) => e.uuid == serverUuid);
+    return ApiClient(s.baseUrl, await token(serverUuid));
+  }
+
+  /// Persist a session obtained from the web-auth or device-code flow.
+  Future<void> saveSession(String serverUrl, String accessToken, {String? username, String? existingUuid}) async {
+    var url = Uri.parse(serverUrl).resolve('/').toString();
+    final db = ref.read(dbProvider);
+    final existing = existingUuid ??
+        state.where((s) => s.baseUrl == url).map((s) => s.uuid).firstOrNull;
+    final uuid = existing ?? newUuid();
+    username ??= JwtDecoder.tryDecode(accessToken)?['sub'] as String?;
+    await ref.read(secureProvider).write(key: 'server.$uuid.token', value: accessToken);
+    await db.upsertServer(uuid, url, username);
+    await _load();
+  }
+
+  Future<void> remove(String uuid) async {
+    await ref.read(secureProvider).delete(key: 'server.$uuid.token');
+    await ref.read(dbProvider).deleteServer(uuid);
+    await _load();
+    await ref.read(libraryProvider.notifier).reload();
+  }
+}
+
+final serversProvider = NotifierProvider<ServersNotifier, List<ServerInfo>>(ServersNotifier.new);
+
+// ---------------------------------------------------------------- library
+class LibraryState {
+  final List<Book> books;
+  final Map<String, TimestampedLocator> positions;
+  final bool loading;
+  final String? error;
+  const LibraryState({this.books = const [], this.positions = const {}, this.loading = false, this.error});
+  LibraryState copyWith({List<Book>? books, Map<String, TimestampedLocator>? positions, bool? loading, String? error}) =>
+      LibraryState(
+          books: books ?? this.books,
+          positions: positions ?? this.positions,
+          loading: loading ?? this.loading,
+          error: error);
+
+  Book? byUuid(String uuid) => books.where((b) => b.uuid == uuid).firstOrNull;
+}
+
+class LibraryNotifier extends Notifier<LibraryState> {
+  @override
+  LibraryState build() {
+    reload();
+    return const LibraryState();
+  }
+
+  AppDb get _db => ref.read(dbProvider);
+
+  Future<void> reload() async {
+    final rows = await _db.bookRows();
+    final books = rows
+        .map((r) => Book.fromJson((jsonDecode(r['json'] as String) as Map).cast(), r['serverUuid'] as String))
+        .toList();
+    final positions = <String, TimestampedLocator>{};
+    for (final b in books) {
+      final p = await _db.position(b.uuid);
+      if (p != null) positions[b.uuid] = p;
+    }
+    state = state.copyWith(books: books, positions: positions);
+  }
+
+  Future<void> refresh() async {
+    final servers = ref.read(serversProvider);
+    if (servers.isEmpty) return;
+    state = state.copyWith(loading: true, error: null);
+    String? error;
+    for (final s in servers) {
+      try {
+        final api = await ref.read(serversProvider.notifier).api(s.uuid);
+        final books = await api.listBooks();
+        await _db.replaceServerBooks(s.uuid, books);
+        try {
+          await _db.saveStatuses(s.uuid, await api.listStatuses());
+        } catch (_) {}
+        for (final j in books) {
+          final b = Book.fromJson(j, s.uuid);
+          final sp = b.position;
+          if (sp == null) continue;
+          final local = await _db.position(b.uuid);
+          if (local == null || sp.timestamp > local.timestamp) {
+            await _db.savePosition(b.uuid, sp.locator, sp.timestamp, synced: true);
+          }
+        }
+      } catch (e) {
+        log.e('Failed to list books for ${s.baseUrl}: $e');
+        error = 'Failed to reach ${Uri.parse(s.baseUrl).host}';
+      }
+    }
+    await reload();
+    state = state.copyWith(loading: false, error: error);
+    ref.read(positionServiceProvider).flush();
+  }
+
+  Future<void> refreshBook(Book b) async {
+    try {
+      final api = await ref.read(serversProvider.notifier).api(b.serverUuid);
+      await _db.upsertBook(b.serverUuid, await api.getBook(b.uuid));
+      await reload();
+    } catch (e) {
+      log.e('refreshBook failed: $e');
+    }
+  }
+
+  Future<void> setStatus(Book b, StatusRef status) async {
+    final api = await ref.read(serversProvider.notifier).api(b.serverUuid);
+    await api.updateStatus(b.uuid, status.uuid);
+    await refreshBook(b);
+  }
+
+  void setPosition(String bookUuid, TimestampedLocator p) {
+    state = state.copyWith(positions: {...state.positions, bookUuid: p});
+  }
+}
+
+final libraryProvider = NotifierProvider<LibraryNotifier, LibraryState>(LibraryNotifier.new);
+
+final statusesProvider = FutureProvider.family<List<StatusRef>, String>((ref, serverUuid) async {
+  final rows = await ref.read(dbProvider).statuses(serverUuid);
+  return rows.map((r) => StatusRef(r['uuid'] as String, r['name'] as String, r['isDefault'] == 1)).toList();
+});
+
+// -------------------------------------------------------------- positions
+class PositionService {
+  final Ref ref;
+  PositionService(this.ref);
+  final _timers = <String, Timer>{};
+
+  Future<void> save(Book book, BookLocator l) async {
+    final ts = DateTime.now().millisecondsSinceEpoch;
+    await ref.read(dbProvider).savePosition(book.uuid, l, ts);
+    ref.read(libraryProvider.notifier).setPosition(book.uuid, TimestampedLocator(l, ts));
+    _timers[book.uuid]?.cancel();
+    _timers[book.uuid] = Timer(const Duration(seconds: 3), flush);
+  }
+
+  Future<void> flush() async {
+    final db = ref.read(dbProvider);
+    for (final r in await db.unsyncedPositions()) {
+      final uuid = r['bookUuid'] as String;
+      final book = ref.read(libraryProvider).byUuid(uuid);
+      if (book == null) continue;
+      try {
+        final api = await ref.read(serversProvider.notifier).api(book.serverUuid);
+        await api.updatePosition(uuid, (jsonDecode(r['locator'] as String) as Map).cast(), r['timestamp'] as int);
+        await db.markPositionSynced(uuid, r['timestamp'] as int);
+      } catch (e) {
+        log.w('position sync failed for $uuid: $e');
+      }
+    }
+  }
+}
+
+final positionServiceProvider = Provider((ref) => PositionService(ref));
+
+// -------------------------------------------------------------- downloads
+class DownloadInfo {
+  final String status; // NONE | DOWNLOADING | DOWNLOADED | ERROR
+  final double progress;
+  const DownloadInfo(this.status, [this.progress = 0]);
+  bool get done => status == 'DOWNLOADED';
+  bool get active => status == 'DOWNLOADING';
+}
+
+class DownloadsNotifier extends Notifier<Map<String, DownloadInfo>> {
+  @override
+  Map<String, DownloadInfo> build() {
+    _load();
+    return {};
+  }
+
+  Future<void> _load() async {
+    final rows = await ref.read(dbProvider).downloads();
+    state = {
+      for (final r in rows)
+        '${r['bookUuid']}|${r['format']}': DownloadInfo(
+          // Anything that was mid-download when the app died is not usable.
+          r['status'] == 'DOWNLOADING' ? 'ERROR' : r['status'] as String,
+          (r['progress'] as num?)?.toDouble() ?? 0,
+        )
+    };
+  }
+
+  static String key(String uuid, BookFormat f) => '$uuid|${f.apiName}';
+  DownloadInfo of(String uuid, BookFormat f) => state[key(uuid, f)] ?? const DownloadInfo('NONE');
+
+  Future<void> start(Book b, BookFormat f) async {
+    final api = await ref.read(serversProvider.notifier).api(b.serverUuid);
+    try {
+      await ref.read(downloadServiceProvider).download(b, f, api, (p, s) {
+        state = {...state, key(b.uuid, f): DownloadInfo(s, p)};
+      });
+    } catch (e) {
+      log.e('Download failed: $e');
+    }
+  }
+
+  void cancel(Book b, BookFormat f) => ref.read(downloadServiceProvider).cancel(b.uuid, f);
+
+  Future<void> remove(Book b, BookFormat f) async {
+    await ref.read(downloadServiceProvider).remove(b.uuid, f);
+    final m = {...state}..remove(key(b.uuid, f));
+    state = m;
+  }
+}
+
+final downloadsProvider = NotifierProvider<DownloadsNotifier, Map<String, DownloadInfo>>(DownloadsNotifier.new);
+
+// ----------------------------------------------------------------- shelves
+extension LibraryShelves on LibraryState {
+  List<Book> get currentlyReading {
+    final r = books.where((b) => b.status?.name == 'Reading').toList();
+    r.sort((a, b) => (positions[b.uuid]?.timestamp ?? 0).compareTo(positions[a.uuid]?.timestamp ?? 0));
+    return r;
+  }
+
+  List<Book> get recentlyAdded {
+    final r = [...books]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return r.take(20).toList();
+  }
+
+  List<Book> get startReading =>
+      books.where((b) => b.status?.name == 'To read' && positions[b.uuid] == null).toList();
+
+  List<Book> get nextUp {
+    final bySeries = <String, List<(double, Book)>>{};
+    for (final b in books) {
+      for (final s in b.series) {
+        bySeries.putIfAbsent(s.uuid, () => []).add((s.position ?? 0, b));
+      }
+    }
+    final out = <Book>{};
+    for (final list in bySeries.values) {
+      list.sort((a, b) => a.$1.compareTo(b.$1));
+      final lastRead = list.lastWhere((e) => e.$2.status?.name == 'Read', orElse: () => (-1, list.first.$2));
+      final lastUnread = list.lastWhere((e) => e.$2.status?.name != 'Read', orElse: () => (-1, list.first.$2));
+      if (lastRead.$1 >= 0 && lastUnread.$1 >= 0 && lastRead.$1 < lastUnread.$1) out.add(lastUnread.$2);
+    }
+    return out.toList();
+  }
+}

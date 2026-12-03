@@ -1,0 +1,605 @@
+import 'dart:collection';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
+
+import '../audio/player_controller.dart';
+import '../core/constants.dart';
+import '../core/theme.dart';
+import '../data/download_service.dart';
+import '../data/epub_package.dart';
+import '../data/local_server.dart';
+import '../models/book.dart';
+import '../models/locator.dart';
+import '../models/prefs.dart';
+import '../providers/providers.dart';
+import '../ui/widgets/mini_player.dart';
+import 'navigation_sheet.dart';
+import 'reader_js.dart';
+import 'reading_settings.dart';
+
+Future<String> ensureFontsDir() async {
+  final base = await getApplicationSupportDirectory();
+  final dir = Directory(p.join(base.path, 'fonts'));
+  await dir.create(recursive: true);
+  for (final f in bundledFontFiles) {
+    final out = File(p.join(dir.path, f.file));
+    if (!await out.exists()) {
+      final data = await rootBundle.load('assets/fonts/${f.file}');
+      await out.writeAsBytes(data.buffer.asUint8List(), flush: true);
+    }
+  }
+  return dir.path;
+}
+
+class ReaderPage extends ConsumerStatefulWidget {
+  final String uuid;
+  final BookFormat format; // ebook | readaloud
+  const ReaderPage({super.key, required this.uuid, required this.format});
+  @override
+  ConsumerState<ReaderPage> createState() => _ReaderPageState();
+}
+
+class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObserver {
+  Book? _book;
+  EpubPackage? _pkg;
+  LocalServer? _server;
+  InAppWebViewController? _web;
+  int _spine = 0;
+  bool _showUi = false, _ready = false;
+  String? _error;
+  double _progression = 0;
+  Map<String, dynamic>? _target;
+  Map<String, dynamic>? _selection;
+  bool _follow = true;
+  List<Map<String, Object?>> _highlights = [];
+  List<Map<String, Object?>> _bookmarks = [];
+  double? _drag;
+
+  bool get _isReadaloud => widget.format == BookFormat.readaloud;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    WakelockPlus.enable();
+    _init();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    WakelockPlus.disable();
+    _server?.close();
+    if (_isReadaloud) ref.read(playerProvider.notifier).pause();
+    ref.read(positionServiceProvider).flush();
+    super.dispose();
+  }
+
+  @override
+  void didChangeMetrics() {
+    // Orientation / size change -> let the JS relayout (it listens to resize).
+  }
+
+  Future<void> _init() async {
+    try {
+      final book = ref.read(libraryProvider).byUuid(widget.uuid);
+      if (book == null) throw Exception('Book not found');
+      final root = await DownloadService.pathFor(book.uuid, widget.format);
+      final pkg = await EpubPackage.load(root);
+      if (pkg.spine.isEmpty) throw Exception('This EPUB has no readable content');
+      final fonts = await ensureFontsDir();
+      final server = await LocalServer.start(root, fonts);
+      final db = ref.read(dbProvider);
+      _highlights = await db.highlights(book.uuid);
+      _bookmarks = await db.bookmarks(book.uuid);
+
+      var idx = 0;
+      Map<String, dynamic>? target;
+      final pos = ref.read(libraryProvider).positions[book.uuid]?.locator;
+      if (pos != null && !pos.type.startsWith('audio')) {
+        idx = pkg.spineIndexOf(pos.hrefPath);
+        if (idx < 0 && pos.totalProgression != null) {
+          final r = pkg.locateTotal(pos.totalProgression!);
+          idx = r.$1;
+          target = {'progression': r.$2};
+        } else {
+          if (idx < 0) idx = 0;
+          final frag = pos.fragments.where((f) => !f.startsWith('t=')).firstOrNull;
+          target = {if (pos.progression != null) 'progression': pos.progression, if (frag != null) 'fragment': frag};
+        }
+      }
+      setState(() {
+        _book = book;
+        _pkg = pkg;
+        _server = server;
+        _spine = idx;
+        _target = target;
+        _progression = (target?['progression'] as num?)?.toDouble() ?? 0;
+      });
+      if (_isReadaloud) {
+        // Prepare audio in the background; the reader works without it.
+        ref.read(playerProvider.notifier).open(book, BookFormat.readaloud, start: pos).catchError((e) {
+          log.e('readaloud audio failed: $e');
+        });
+      }
+    } catch (e, st) {
+      log.e('reader init failed: $e\n$st');
+      if (mounted) setState(() => _error = '$e');
+    }
+  }
+
+  // ------------------------------------------------------------ navigation
+  WebUri _urlFor(int i) => WebUri(_server!.url(_pkg!.spine[i].href));
+
+  void _loadChapter(int i, {Map<String, dynamic>? target}) {
+    if (i < 0 || i >= _pkg!.spine.length) return;
+    setState(() {
+      _spine = i;
+      _target = target;
+      _ready = false;
+      _progression = (target?['progression'] as num?)?.toDouble() ?? 0;
+    });
+    _web?.loadUrl(urlRequest: URLRequest(url: _urlFor(i)));
+  }
+
+  void _goto(BookLocator l) {
+    _follow = false;
+    final i = _pkg!.spineIndexOf(l.hrefPath);
+    final frag = l.fragments.where((f) => !f.startsWith('t=')).firstOrNull ?? (l.href.contains('#') ? l.href.split('#').last : null);
+    final t = <String, dynamic>{
+      if (frag != null) 'fragment': frag,
+      if (l.locations['domRange'] != null) 'domRange': l.locations['domRange'],
+      if (l.progression != null) 'progression': l.progression,
+    };
+    if (i < 0) {
+      if (l.totalProgression != null) {
+        final r = _pkg!.locateTotal(l.totalProgression!);
+        _gotoSpine(r.$1, {'progression': r.$2});
+      }
+      return;
+    }
+    _gotoSpine(i, t);
+  }
+
+  void _gotoSpine(int i, Map<String, dynamic> t) {
+    if (i == _spine && _ready) {
+      _web?.evaluateJavascript(source: 'ST.goTo(${jsonEncode(t)})');
+    } else {
+      _loadChapter(i, target: t);
+    }
+  }
+
+  // ------------------------------------------------------------- web <-> app
+  Map<String, dynamic> _initPayload() {
+    final prefs = ref.read(prefsProvider);
+    final theme = prefs.activeTheme(MediaQuery.platformBrightnessOf(context));
+    final href = _pkg!.spine[_spine].href;
+    final clip = ref.read(playerProvider).clip;
+    final activeFragment = (_isReadaloud && clip != null && clip.textHref == href && _follow) ? clip.fragment : null;
+    return {
+      'css': buildReaderCss(prefs, theme),
+      'cfg': _cfg(prefs),
+      'target': _target,
+      'fragments': _isReadaloud ? _pkg!.clipsFor(href).map((c) => c.fragment).toList() : <String>[],
+      'highlights': _chapterHighlights(href),
+      'activeFragment': activeFragment,
+    };
+  }
+
+  Map<String, dynamic> _cfg(Preferences p) => {
+        'scroll': p.scroll,
+        'columns': p.columns,
+        'mh': (22 * p.marginH).round(),
+        'mv': (22 * p.marginV).round(),
+      };
+
+  List<Map<String, dynamic>> _chapterHighlights(String href) => [
+        for (final h in _highlights)
+          if (BookLocator(jsonDecode(h['locator'] as String)).hrefPath == href && BookLocator(jsonDecode(h['locator'] as String)).locations['domRange'] != null)
+            {'id': h['uuid'], 'color': h['color'], 'range': BookLocator(jsonDecode(h['locator'] as String)).locations['domRange']}
+      ];
+
+  void _refreshHighlights() {
+    final href = _pkg!.spine[_spine].href;
+    _web?.evaluateJavascript(source: 'ST.setHighlights(${jsonEncode(_chapterHighlights(href))})');
+  }
+
+  void _applyStyle() {
+    if (_web == null || _pkg == null || !_ready) return;
+    final prefs = ref.read(prefsProvider);
+    final theme = prefs.activeTheme(MediaQuery.platformBrightnessOf(context));
+    _web!.evaluateJavascript(source: 'ST.setStyle(${jsonEncode(buildReaderCss(prefs, theme))}, ${jsonEncode(_cfg(prefs))})');
+  }
+
+  void _registerHandlers(InAppWebViewController c) {
+    c.addJavaScriptHandler(handlerName: 'ready', callback: (_) {
+      if (mounted) setState(() => _ready = true);
+    });
+    c.addJavaScriptHandler(handlerName: 'progress', callback: (args) {
+      final m = (args.first as Map).cast<String, dynamic>();
+      _onProgress((m['progression'] as num).toDouble(), m['fragment'] as String?);
+    });
+    c.addJavaScriptHandler(handlerName: 'edge', callback: (args) {
+      if (args.first == 'next') {
+        if (_spine + 1 < _pkg!.spine.length) {
+          _follow = false;
+          _loadChapter(_spine + 1, target: {'progression': 0.0});
+        }
+      } else if (_spine > 0) {
+        _follow = false;
+        _loadChapter(_spine - 1, target: {'progression': -1.0});
+      }
+    });
+    c.addJavaScriptHandler(handlerName: 'toggleUi', callback: (_) {
+      if (mounted) setState(() => _showUi = !_showUi);
+    });
+    c.addJavaScriptHandler(handlerName: 'link', callback: (args) async {
+      final href = (args.first as Map)['href'] as String;
+      final u = Uri.parse(href);
+      if (u.host == '127.0.0.1' && u.port == _server!.port) {
+        final path = Uri.decodeComponent(u.path.substring(1));
+        final i = _pkg!.spineIndexOf(path);
+        if (i >= 0) {
+          _follow = false;
+          _gotoSpine(i, {if (u.fragment.isNotEmpty) 'fragment': u.fragment, if (u.fragment.isEmpty) 'progression': 0.0});
+        }
+      } else if (await canLaunchUrl(u)) {
+        launchUrl(u, mode: LaunchMode.externalApplication);
+      }
+    });
+    c.addJavaScriptHandler(handlerName: 'selection', callback: (args) {
+      if (!mounted) return;
+      setState(() => _selection = args.isEmpty || args.first == null ? null : (args.first as Map).cast<String, dynamic>());
+    });
+    c.addJavaScriptHandler(handlerName: 'highlightTap', callback: (args) => _editHighlight((args.first as Map)['id'] as String));
+    c.addJavaScriptHandler(handlerName: 'footnote', callback: (args) {
+      final text = (args.first as Map)['text'] as String? ?? '';
+      if (text.isEmpty || !mounted) return;
+      showModalBottomSheet(context: context, builder: (_) => SafeArea(child: Padding(padding: const EdgeInsets.all(20), child: Text(text))));
+    });
+    c.addJavaScriptHandler(handlerName: 'seekFragment', callback: (args) {
+      final id = (args.first as Map)['id'] as String;
+      final href = _pkg!.spine[_spine].href;
+      final clip = _pkg!.clipsFor(href).where((c) => c.fragment == id).firstOrNull;
+      if (clip == null) return;
+      _follow = true;
+      final ctl = ref.read(playerProvider.notifier);
+      ctl.seekToClip(clip);
+      if (!ref.read(playerProvider).playing) ctl.play();
+    });
+  }
+
+  String? _tocTitle(String href) {
+    String? best;
+    for (final t in _pkg!.toc) {
+      if (t.path == href) best ??= t.title;
+    }
+    return best;
+  }
+
+  void _onProgress(double progression, String? fragment) {
+    final pkg = _pkg, book = _book;
+    if (pkg == null || book == null) return;
+    _progression = progression;
+    final item = pkg.spine[_spine];
+    final loc = BookLocator.create(
+      href: item.href,
+      type: 'application/xhtml+xml',
+      title: _tocTitle(item.href),
+      progression: progression,
+      totalProgression: pkg.totalProgression(_spine, progression),
+      fragments: fragment == null ? null : [fragment],
+    );
+    ref.read(positionServiceProvider).save(book, loc);
+    if (mounted && _drag == null) setState(() {});
+  }
+
+  // -------------------------------------------------------------- read aloud
+  void _onClip(MediaClip? clip) {
+    final pkg = _pkg;
+    if (clip == null || pkg == null || !_isReadaloud || _web == null) return;
+    final st = ref.read(playerProvider);
+    if (st.book?.uuid != widget.uuid || st.format != BookFormat.readaloud) return;
+    final idx = pkg.spineIndexOf(clip.textHref);
+    if (idx < 0) return;
+    if (idx != _spine) {
+      if (_follow) _loadChapter(idx, target: {'fragment': clip.fragment});
+      return;
+    }
+    if (!_ready) return;
+    _web!.evaluateJavascript(source: 'window.ST&&ST.setClip(${jsonEncode(clip.fragment)}, $_follow)');
+  }
+
+  Future<void> _togglePlay() async {
+    final ctl = ref.read(playerProvider.notifier);
+    final st = ref.read(playerProvider);
+    if (!ctl.isLoaded(_book!, BookFormat.readaloud)) {
+      final pos = ref.read(libraryProvider).positions[_book!.uuid]?.locator;
+      await ctl.open(_book!, BookFormat.readaloud, start: pos);
+    }
+    if (st.playing) {
+      await ctl.pause();
+    } else {
+      _follow = true;
+      final clip = ref.read(playerProvider).clip;
+      if (clip != null) _onClip(clip);
+      await ctl.play();
+    }
+  }
+
+  // ------------------------------------------------------------- annotations
+  Future<void> _highlightSelection(String color) async {
+    final sel = _selection;
+    if (sel == null || _book == null) return;
+    final item = _pkg!.spine[_spine];
+    final loc = BookLocator.create(
+      href: item.href,
+      type: 'application/xhtml+xml',
+      title: _tocTitle(item.href),
+      progression: _progression,
+      totalProgression: _pkg!.totalProgression(_spine, _progression),
+      domRange: (sel['domRange'] as Map).cast<String, dynamic>(),
+      text: {'highlight': sel['text']},
+    );
+    await ref.read(dbProvider).addHighlight(newUuid(), _book!.uuid, color, loc);
+    _highlights = await ref.read(dbProvider).highlights(_book!.uuid);
+    _web?.evaluateJavascript(source: 'ST.clearSelection()');
+    setState(() => _selection = null);
+    _refreshHighlights();
+  }
+
+  Future<void> _editHighlight(String id) async {
+    if (!mounted) return;
+    final db = ref.read(dbProvider);
+    await showModalBottomSheet(
+      context: context,
+      builder: (_) => SafeArea(
+        child: Wrap(children: [
+          ListTile(title: const Text('Highlight color'), subtitle: Wrap(spacing: 10, children: [
+            for (final e in highlightColors.entries)
+              GestureDetector(
+                onTap: () async {
+                  await db.updateHighlightColor(id, e.key);
+                  Navigator.pop(context);
+                },
+                child: CircleAvatar(radius: 14, backgroundColor: e.value),
+              ),
+          ])),
+          ListTile(
+            leading: const Icon(Icons.delete_outline),
+            title: const Text('Remove highlight'),
+            onTap: () async {
+              await db.deleteHighlight(id);
+              Navigator.pop(context);
+            },
+          ),
+        ]),
+      ),
+    );
+    _highlights = await db.highlights(_book!.uuid);
+    _refreshHighlights();
+  }
+
+  Future<void> _addBookmark() async {
+    final item = _pkg!.spine[_spine];
+    final loc = BookLocator.create(
+      href: item.href,
+      type: 'application/xhtml+xml',
+      title: _tocTitle(item.href),
+      progression: _progression,
+      totalProgression: _pkg!.totalProgression(_spine, _progression),
+    );
+    await ref.read(dbProvider).addBookmark(newUuid(), _book!.uuid, loc);
+    _bookmarks = await ref.read(dbProvider).bookmarks(_book!.uuid);
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Bookmark added'), duration: Duration(seconds: 1)));
+  }
+
+  // ------------------------------------------------------------------- build
+  @override
+  Widget build(BuildContext context) {
+    final prefs = ref.watch(prefsProvider);
+    final theme = prefs.activeTheme(MediaQuery.platformBrightnessOf(context));
+    final bg = parseHex(theme.background, fallback: Colors.white);
+    final fg = parseHex(theme.foreground);
+
+    // React to preference changes and read-aloud clip changes.
+    ref.listen<Preferences>(prefsProvider, (a, b) => _applyStyle());
+    ref.listen<MediaClip?>(playerProvider.select((s) => s.clip), (a, b) => _onClip(b));
+
+    if (_error != null) {
+      return Scaffold(appBar: AppBar(), body: Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!))));
+    }
+    if (_pkg == null || _server == null) {
+      return Scaffold(backgroundColor: bg, body: Center(child: CircularProgressIndicator(color: fg)));
+    }
+
+    final total = _pkg!.totalProgression(_spine, _progression);
+    final player = ref.watch(playerProvider);
+
+    return Scaffold(
+        backgroundColor: bg,
+        body: Stack(children: [
+          Positioned.fill(
+            child: SafeArea(
+              child: InAppWebView(
+                initialUrlRequest: URLRequest(url: _urlFor(_spine)),
+                initialUserScripts: UnmodifiableListView([
+                  UserScript(source: readerScript, injectionTime: UserScriptInjectionTime.AT_DOCUMENT_END),
+                ]),
+                initialSettings: InAppWebViewSettings(
+                  javaScriptEnabled: true,
+                  transparentBackground: true,
+                  supportZoom: false,
+                  useWideViewPort: false,
+                  verticalScrollBarEnabled: false,
+                  horizontalScrollBarEnabled: false,
+                  allowsInlineMediaPlayback: true,
+                  isInspectable: kDebugMode,
+                  useShouldOverrideUrlLoading: false,
+                  mixedContentMode: MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW,
+                ),
+                onWebViewCreated: (c) {
+                  _web = c;
+                  _registerHandlers(c);
+                },
+                onLoadStop: (c, url) async {
+                  await c.evaluateJavascript(source: 'ST.init(${jsonEncode(_initPayload())})');
+                },
+                onReceivedError: (c, req, err) => log.e('webview error ${req.url}: ${err.description}'),
+              ),
+            ),
+          ),
+          if (!_ready) Positioned.fill(child: IgnorePointer(child: Container(color: bg, child: Center(child: CircularProgressIndicator(color: fg))))),
+          if (_showUi) _topBar(context, fg, bg),
+          if (_showUi || (_isReadaloud && player.playing)) _bottomBar(context, fg, bg, total, player),
+          if (_selection != null) _selectionBar(context),
+        ]),
+    );
+  }
+
+  Widget _topBar(BuildContext context, Color fg, Color bg) {
+    return Positioned(
+      top: 0, left: 0, right: 0,
+      child: Material(
+        color: bg.withOpacity(.96),
+        elevation: 2,
+        child: SafeArea(
+          bottom: false,
+          child: Row(children: [
+            IconButton(icon: Icon(Icons.arrow_back, color: fg), onPressed: () => context.pop()),
+            Expanded(child: Text(_book!.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: fg, fontWeight: FontWeight.w600))),
+            IconButton(icon: Icon(Icons.bookmark_add_outlined, color: fg), onPressed: _addBookmark),
+            IconButton(icon: Icon(Icons.format_list_bulleted, color: fg), onPressed: _openNavigation),
+            IconButton(icon: Icon(Icons.text_fields, color: fg), onPressed: _openSettings),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _bottomBar(BuildContext context, Color fg, Color bg, double total, PlayerState player) {
+    final ctl = ref.read(playerProvider.notifier);
+    final mine = player.book?.uuid == widget.uuid && player.format == BookFormat.readaloud;
+    return Positioned(
+      bottom: 0, left: 0, right: 0,
+      child: Material(
+        color: bg.withOpacity(.96),
+        elevation: 2,
+        child: SafeArea(
+          top: false,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            if (_showUi)
+              Row(children: [
+                const SizedBox(width: 16),
+                Text('${((_drag ?? total) * 100).round()}%', style: TextStyle(color: fg)),
+                Expanded(
+                  child: Slider(
+                    value: (_drag ?? total).clamp(0.0, 1.0),
+                    onChanged: (v) => setState(() => _drag = v),
+                    onChangeEnd: (v) {
+                      final r = _pkg!.locateTotal(v);
+                      _drag = null;
+                      _follow = false;
+                      _gotoSpine(r.$1, {'progression': r.$2});
+                    },
+                  ),
+                ),
+              ]),
+            if (_isReadaloud)
+              Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+                IconButton(icon: Icon(Icons.replay_10, color: fg), onPressed: mine ? () => ctl.skip(-15) : null),
+                IconButton(
+                  iconSize: 40,
+                  icon: Icon(mine && player.playing ? Icons.pause_circle_filled : Icons.play_circle_filled, color: fg),
+                  onPressed: _togglePlay,
+                ),
+                IconButton(icon: Icon(Icons.forward_10, color: fg), onPressed: mine ? () => ctl.skip(15) : null),
+                if (mine)
+                  PopupMenuButton<double>(
+                    child: Padding(padding: const EdgeInsets.all(8), child: Text('${player.speed}x', style: TextStyle(color: fg))),
+                    onSelected: ctl.setSpeed,
+                    itemBuilder: (_) => [for (final s in [.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5]) PopupMenuItem(value: s, child: Text('${s}x'))],
+                  ),
+                if (mine)
+                  PopupMenuButton<int>(
+                    icon: Icon(Icons.bedtime_outlined, color: fg),
+                    tooltip: player.sleepLeft != null ? fmtDuration(player.sleepLeft!) : 'Sleep timer',
+                    onSelected: (m) => ctl.setSleepTimer(m == 0 ? null : Duration(minutes: m)),
+                    itemBuilder: (_) => [const PopupMenuItem(value: 0, child: Text('Off')), for (final m in [5, 10, 15, 30, 45, 60]) PopupMenuItem(value: m, child: Text('$m min'))],
+                  ),
+              ]),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _selectionBar(BuildContext context) {
+    return Positioned(
+      left: 16, right: 16, bottom: 24,
+      child: SafeArea(
+        child: Material(
+          elevation: 6,
+          borderRadius: BorderRadius.circular(28),
+          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+              for (final e in highlightColors.entries)
+                GestureDetector(onTap: () => _highlightSelection(e.key), child: CircleAvatar(radius: 14, backgroundColor: e.value)),
+              IconButton(
+                icon: const Icon(Icons.copy),
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: _selection!['text'] as String));
+                  _web?.evaluateJavascript(source: 'ST.clearSelection()');
+                  setState(() => _selection = null);
+                },
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openSettings() {
+    showModalBottomSheet(context: context, isScrollControlled: true, builder: (_) => ReadingSettingsSheet(hasReadaloud: _isReadaloud));
+  }
+
+  void _openNavigation() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => NavigationSheet(
+        bookUuid: _book!.uuid,
+        toc: _pkg!.toc,
+        onGoToHref: (href) {
+          final path = href.split('#').first;
+          final i = _pkg!.spineIndexOf(path);
+          if (i < 0) return;
+          _follow = false;
+          _gotoSpine(i, {if (href.contains('#')) 'fragment': href.split('#').last else 'progression': 0.0});
+        },
+        onGoToLocator: _goto,
+      ),
+    ).then((_) async {
+      _bookmarks = await ref.read(dbProvider).bookmarks(_book!.uuid);
+      _highlights = await ref.read(dbProvider).highlights(_book!.uuid);
+      _refreshHighlights();
+    });
+  }
+}
+
