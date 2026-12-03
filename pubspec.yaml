@@ -4,8 +4,8 @@ publish_to: "none"
 version: 2.12.0+1
 
 environment:
-  sdk: ">=3.4.0 <4.0.0"
-  flutter: ">=3.22.0"
+  sdk: ">=3.6.0 <4.0.0"
+  flutter: ">=3.27.0"
 
 dependencies:
   flutter:
@@ -47,6 +47,7 @@ dependencies:
   uuid: ^4.5.1
   logger: ^2.4.0
   cupertino_icons: ^1.0.8
+  dynamic_color: ^1.7.0
 
 dev_dependencies:
   flutter_test:
@@ -58,6 +59,25 @@ flutter:
   assets:
     - assets/images/
   fonts:
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter-Regular.ttf
+        - asset: assets/fonts/Inter-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Inter-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Inter-Bold.ttf
+          weight: 700
+    - family: Literata
+      fonts:
+        - asset: assets/fonts/Literata-Regular.ttf
+        - asset: assets/fonts/Literata-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/Literata-Italic.ttf
+          style: italic
+        - asset: assets/fonts/Literata-BoldItalic.ttf
+          weight: 700
+          style: italic
     - family: Bookerly
       fonts:
         - asset: assets/fonts/Bookerly-Regular.ttf

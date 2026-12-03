@@ -16,7 +16,8 @@ class ColorTheme {
 }
 
 class Preferences {
-  final String darkMode; // auto | on | off
+  final String darkMode; // app appearance: auto (system) | on | off
+  final bool dynamicColor; // Material You colours for the app chrome
   final List<ColorTheme> colorThemes;
   final String lightTheme, darkTheme;
   final double scale, lineHeight, marginH, marginV;
@@ -31,6 +32,7 @@ class Preferences {
 
   const Preferences({
     this.darkMode = 'auto',
+    this.dynamicColor = true,
     this.colorThemes = defaultThemes,
     this.lightTheme = 'Day',
     this.darkTheme = 'Night',
@@ -39,7 +41,7 @@ class Preferences {
     this.marginH = 1.0,
     this.marginV = 1.0,
     this.alignment = 'justify',
-    this.fontFamily = 'Bookerly',
+    this.fontFamily = 'Literata',
     this.columns = 'auto',
     this.scroll = false,
     this.animation = true,
@@ -76,7 +78,7 @@ class Preferences {
       };
 
   Preferences copyWith({
-    String? darkMode, List<ColorTheme>? colorThemes, String? lightTheme,
+    String? darkMode, bool? dynamicColor, List<ColorTheme>? colorThemes, String? lightTheme,
     String? darkTheme, double? scale, double? lineHeight, double? marginH,
     double? marginV, String? alignment, String? fontFamily, String? columns,
     bool? scroll, bool? animation, bool? showReaderUi, String? readaloudColor,
@@ -86,6 +88,7 @@ class Preferences {
   }) =>
       Preferences(
         darkMode: darkMode ?? this.darkMode,
+        dynamicColor: dynamicColor ?? this.dynamicColor,
         colorThemes: colorThemes ?? this.colorThemes,
         lightTheme: lightTheme ?? this.lightTheme,
         darkTheme: darkTheme ?? this.darkTheme,
@@ -112,6 +115,7 @@ class Preferences {
 
   Map<String, dynamic> toJson() => {
         'darkMode': darkMode,
+        'dynamicColor': dynamicColor,
         'colorThemes': colorThemes.map((e) => e.toJson()).toList(),
         'lightTheme': lightTheme,
         'darkTheme': darkTheme,
@@ -139,6 +143,7 @@ class Preferences {
     const d = Preferences();
     return Preferences(
       darkMode: j['darkMode'] ?? d.darkMode,
+      dynamicColor: j['dynamicColor'] ?? d.dynamicColor,
       colorThemes: (j['colorThemes'] as List?)
               ?.map((e) => ColorTheme.fromJson((e as Map).cast()))
               .toList() ??

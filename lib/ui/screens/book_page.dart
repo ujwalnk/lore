@@ -132,16 +132,25 @@ class _FormatCard extends ConsumerWidget {
         ),
       ]);
     } else {
-      trailing = OutlinedButton.icon(
-        icon: const Icon(Icons.download),
+      trailing = FilledButton.tonalIcon(
+        icon: Icon(info.status == 'ERROR' ? Icons.refresh : Icons.download),
         label: Text(info.status == 'ERROR' ? 'Retry' : 'Download'),
         onPressed: () => dls.start(book, format),
       );
     }
-    return Card(
-      elevation: 0,
-      color: Theme.of(context).colorScheme.surfaceContainerHighest,
-      child: Padding(padding: const EdgeInsets.all(12), child: Row(children: [Icon(icon), const SizedBox(width: 12), Expanded(child: Text(format.label, style: const TextStyle(fontWeight: FontWeight.w600))), trailing])),
+    final scheme = Theme.of(context).colorScheme;
+    return Card.filled(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [Icon(icon), const SizedBox(width: 12), Expanded(child: Text(format.label, style: Theme.of(context).textTheme.titleMedium)), trailing]),
+          if (info.status == 'ERROR' && info.error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text('Download failed: ${info.error}', style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.error)),
+            ),
+        ]),
+      ),
     );
   }
 }

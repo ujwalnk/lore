@@ -1,66 +1,93 @@
+import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
 
-Color _hsl(double h, double s, double l) =>
-    HSLColor.fromAHSL(1, h, s, l).toColor();
+/// Brand seed. Used when the device has no Material You palette, or when the
+/// user turns dynamic colour off. The app chrome NEVER changes with the
+/// reader theme: reader colours (Day / Sepia / Night / custom) are applied
+/// only inside the EPUB WebView and the reader's own bars.
+const Color kSeedColor = Color(0xFFB45309);
 
-/// Port of lib/theme.ts (shadcn tokens).
-class AppColors {
-  static final primary = _hsl(22, .85, .39);
-  static const lightBg = Colors.white;
-  static final lightFg = _hsl(0, 0, .039);
-  static final lightMuted = _hsl(0, 0, .961);
-  static final lightMutedFg = _hsl(0, 0, .451);
-  static final lightBorder = _hsl(0, 0, .898);
-  static final darkBg = _hsl(0, 0, .039);
-  static final darkFg = _hsl(0, 0, .98);
-  static final darkMuted = _hsl(0, 0, .149);
-  static final darkMutedFg = _hsl(0, 0, .639);
-  static final darkBorder = _hsl(0, 0, .149);
-  static final destructive = _hsl(0, .842, .602);
+/// Light + dark schemes for the whole app (Material 3).
+///
+/// [lightDynamic] / [darkDynamic] come from `DynamicColorBuilder`
+/// (Android 12+ wallpaper colours); they are null elsewhere.
+({ColorScheme light, ColorScheme dark}) buildSchemes({
+  ColorScheme? lightDynamic,
+  ColorScheme? darkDynamic,
+  bool useDynamic = true,
+}) {
+  if (useDynamic && lightDynamic != null && darkDynamic != null) {
+    return (
+      light: lightDynamic.harmonized(),
+      dark: darkDynamic.harmonized(),
+    );
+  }
+  return (
+    light: ColorScheme.fromSeed(seedColor: kSeedColor, brightness: Brightness.light),
+    dark: ColorScheme.fromSeed(seedColor: kSeedColor, brightness: Brightness.dark),
+  );
 }
 
-ThemeData buildTheme(Brightness b) {
-  final dark = b == Brightness.dark;
-  final bg = dark ? AppColors.darkBg : AppColors.lightBg;
-  final fg = dark ? AppColors.darkFg : AppColors.lightFg;
-  final scheme = ColorScheme(
-    brightness: b,
-    primary: AppColors.primary,
-    onPrimary: Colors.white,
-    secondary: dark ? AppColors.darkMuted : AppColors.lightMuted,
-    onSecondary: fg,
-    error: AppColors.destructive,
-    onError: Colors.white,
-    surface: bg,
-    onSurface: fg,
-    surfaceContainerHighest: dark ? AppColors.darkMuted : AppColors.lightMuted,
-    outline: dark ? AppColors.darkBorder : AppColors.lightBorder,
+const _body = 'Inter'; // UI text
+const _display = 'YoungSerif'; // headlines / book titles
+
+ThemeData buildTheme(ColorScheme scheme) {
+  final textTheme = const TextTheme(
+    displayLarge: TextStyle(fontFamily: _display),
+    displayMedium: TextStyle(fontFamily: _display),
+    displaySmall: TextStyle(fontFamily: _display),
+    headlineLarge: TextStyle(fontFamily: _display),
+    headlineMedium: TextStyle(fontFamily: _display),
+    headlineSmall: TextStyle(fontFamily: _display),
+    titleLarge: TextStyle(fontFamily: _display),
+    titleMedium: TextStyle(fontWeight: FontWeight.w600),
+    labelLarge: TextStyle(fontWeight: FontWeight.w600),
   );
-  final base = ThemeData(useMaterial3: true, colorScheme: scheme);
-  return base.copyWith(
-    scaffoldBackgroundColor: bg,
+
+  return ThemeData(
+    useMaterial3: true,
+    colorScheme: scheme,
+    fontFamily: _body,
+    textTheme: textTheme,
+    scaffoldBackgroundColor: scheme.surface,
+    visualDensity: VisualDensity.standard,
     appBarTheme: AppBarTheme(
-      backgroundColor: bg,
-      foregroundColor: fg,
-      elevation: 0,
-      scrolledUnderElevation: 0,
+      backgroundColor: scheme.surface,
+      foregroundColor: scheme.onSurface,
+      centerTitle: false,
+      scrolledUnderElevation: 3, // M3 tonal elevation when content scrolls under
+      surfaceTintColor: scheme.surfaceTint,
     ),
-    dividerColor: scheme.outline,
-    textTheme: base.textTheme.apply(bodyColor: fg, displayColor: fg).copyWith(
-          headlineSmall: const TextStyle(fontFamily: 'YoungSerif', fontSize: 24),
-          titleLarge: const TextStyle(fontFamily: 'YoungSerif', fontSize: 20),
-        ),
+    cardTheme: CardThemeData(
+      color: scheme.surfaceContainerHighest,
+      elevation: 0,
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+    ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: scheme.surfaceContainerHighest,
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(28),
         borderSide: BorderSide.none,
       ),
-      isDense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
     ),
-    sliderTheme: SliderThemeData(activeTrackColor: AppColors.primary),
-    bottomSheetTheme: BottomSheetThemeData(backgroundColor: bg),
+    searchBarTheme: SearchBarThemeData(
+      elevation: const WidgetStatePropertyAll(0),
+      backgroundColor: WidgetStatePropertyAll(scheme.surfaceContainerHigh),
+      padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 16)),
+    ),
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: scheme.surfaceContainerLow,
+      showDragHandle: true,
+    ),
+    dialogTheme: DialogThemeData(backgroundColor: scheme.surfaceContainerHigh),
+    chipTheme: ChipThemeData(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))),
+    sliderTheme: const SliderThemeData(year2023: false),
+    progressIndicatorTheme: const ProgressIndicatorThemeData(year2023: false),
+    snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
+    dividerTheme: DividerThemeData(color: scheme.outlineVariant),
   );
 }
 
@@ -73,4 +100,4 @@ Color parseHex(String hex, {Color fallback = Colors.black}) {
 }
 
 String toHex(Color c) =>
-    '#${(c.value & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
+    '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';

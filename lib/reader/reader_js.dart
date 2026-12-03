@@ -290,6 +290,10 @@ class FontFace {
 }
 
 const bundledFontFiles = [
+  FontFace('Literata', 'Literata-Regular.ttf'),
+  FontFace('Literata', 'Literata-Bold.ttf', '700'),
+  FontFace('Literata', 'Literata-Italic.ttf', '400', 'italic'),
+  FontFace('Literata', 'Literata-BoldItalic.ttf', '700', 'italic'),
   FontFace('Bookerly', 'Bookerly-Regular.ttf'),
   FontFace('Bookerly', 'Bookerly-Bold.ttf', '700'),
   FontFace('Bookerly', 'Bookerly-Italic.ttf', '400', 'italic'),

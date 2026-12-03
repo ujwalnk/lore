@@ -7,8 +7,17 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../models/book.dart';
+import '../providers/providers.dart' show log;
 import 'api_client.dart';
 import 'db.dart';
+
+/// Top-level on purpose: the closure passed to Isolate.run captures only these
+/// two Strings. Written inline inside [DownloadService.download], the closure
+/// shared a context with the progress callback / `this` (DB handle, Riverpod
+/// closures) and Isolate.run failed with "object is unsendable" - after the
+/// download had finished, which showed up as a silent "Retry".
+Future<void> _extractZip(String zipPath, String dest) =>
+    Isolate.run(() => extractFileToDisk(zipPath, dest));
 
 class DownloadService {
   final AppDb db;
@@ -60,17 +69,21 @@ class DownloadService {
       final d = Directory(dest);
       if (await d.exists()) await d.delete(recursive: true);
       await d.create(recursive: true);
-      await Isolate.run(() => extractFileToDisk(zipPath, dest));
+      log.i('Download finished (${await File(zipPath).length()} bytes), extracting');
+      await _extractZip(zipPath, dest);
       await File(zipPath).delete();
       await db.setDownload(book.uuid, format.apiName, 'DOWNLOADED', progress: 1, path: dest);
+      log.i('Download complete: ${book.uuid} (${format.apiName})');
       onUpdate(1, 'DOWNLOADED');
     } on DioException catch (e) {
       final cancelled = CancelToken.isCancel(e);
+      log.e('Dio error: ${e.type.name} status=${e.response?.statusCode} ${e.message}');
       await _cleanup(zipPath);
       await db.deleteDownload(book.uuid, format.apiName);
       onUpdate(0, cancelled ? 'NONE' : 'ERROR');
       if (!cancelled) rethrow;
-    } catch (e) {
+    } catch (e, st) {
+      log.e('Download/extract failed: $e', error: e, stackTrace: st);
       await _cleanup(zipPath);
       await db.setDownload(book.uuid, format.apiName, 'ERROR');
       onUpdate(0, 'ERROR');

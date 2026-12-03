@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../core/theme.dart';
+import '../core/theme.dart' show parseHex;
 import '../models/book.dart';
 import '../models/prefs.dart';
 import '../providers/providers.dart';
 
 List<String> fontChoices(Preferences p) =>
-    ['Original', 'Bookerly', 'OpenDyslexic', ...p.customFonts.map((f) => f['name']!)];
+    ['Original', 'Literata', 'Bookerly', 'OpenDyslexic', ...p.customFonts.map((f) => f['name']!)];
 
 class ReadingSettingsSheet extends ConsumerWidget {
   final bool hasReadaloud;
@@ -36,14 +36,14 @@ class ReadingSettingsSheet extends ConsumerWidget {
               label: Text(t.name, style: TextStyle(color: parseHex(t.foreground))),
               backgroundColor: parseHex(t.background),
               selectedColor: parseHex(t.background),
-              side: BorderSide(color: (t.isDark ? p.darkTheme : p.lightTheme) == t.name ? AppColors.primary : Colors.grey, width: 2),
+              side: BorderSide(color: (t.isDark ? p.darkTheme : p.lightTheme) == t.name ? Theme.of(context).colorScheme.primary : Theme.of(context).colorScheme.outline, width: 2),
               selected: (t.isDark ? p.darkTheme : p.lightTheme) == t.name,
               onSelected: (_) => set((x) => t.isDark ? x.copyWith(darkTheme: t.name) : x.copyWith(lightTheme: t.name)),
             ),
         ])),
         row('Font', DropdownButton<String>(
           isExpanded: true,
-          value: fontChoices(p).contains(p.fontFamily) ? p.fontFamily : 'Bookerly',
+          value: fontChoices(p).contains(p.fontFamily) ? p.fontFamily : 'Literata',
           items: [for (final f in fontChoices(p)) DropdownMenuItem(value: f, child: Text(f))],
           onChanged: (v) => set((x) => x.copyWith(fontFamily: v)),
         )),

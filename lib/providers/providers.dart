@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:dio/dio.dart' show DioException, CancelToken;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:jwt_decoder/jwt_decoder.dart';
@@ -27,7 +28,14 @@ class LogBuffer extends LogOutput {
   }
 }
 
-final log = Logger(printer: SimplePrinter(printTime: true, colors: false), output: LogBuffer());
+// ProductionFilter: the default filter silences everything in release builds,
+// which is why the in-app log screen was empty when downloads failed.
+final log = Logger(
+  filter: ProductionFilter(),
+  level: Level.debug,
+  printer: SimplePrinter(printTime: true, colors: false),
+  output: LogBuffer(),
+);
 
 // ------------------------------------------------------------ foundations
 final dbProvider = Provider<AppDb>((ref) => throw UnimplementedError());
@@ -236,7 +244,8 @@ final positionServiceProvider = Provider((ref) => PositionService(ref));
 class DownloadInfo {
   final String status; // NONE | DOWNLOADING | DOWNLOADED | ERROR
   final double progress;
-  const DownloadInfo(this.status, [this.progress = 0]);
+  final String? error; // human-readable reason when status == ERROR
+  const DownloadInfo(this.status, [this.progress = 0, this.error]);
   bool get done => status == 'DOWNLOADED';
   bool get active => status == 'DOWNLOADING';
 }
@@ -263,14 +272,37 @@ class DownloadsNotifier extends Notifier<Map<String, DownloadInfo>> {
   static String key(String uuid, BookFormat f) => '$uuid|${f.apiName}';
   DownloadInfo of(String uuid, BookFormat f) => state[key(uuid, f)] ?? const DownloadInfo('NONE');
 
+  static String describe(Object e) {
+    if (e is DioException) {
+      final code = e.response?.statusCode;
+      final hint = switch (code) {
+        401 || 403 => 'not authorised - log in to the server again (Settings > Servers)',
+        404 => 'file not found on the server (format not available?)',
+        _ => null,
+      };
+      return [
+        if (code != null) 'HTTP $code',
+        e.type.name,
+        if (hint != null) hint else if (e.message != null) e.message!,
+        if (e.error != null) '${e.error}',
+      ].join(' - ');
+    }
+    return e.toString();
+  }
+
   Future<void> start(Book b, BookFormat f) async {
-    final api = await ref.read(serversProvider.notifier).api(b.serverUuid);
+    final k = key(b.uuid, f);
+    log.i('Download requested: "${b.title}" (${f.apiName})');
     try {
+      state = {...state, k: const DownloadInfo('DOWNLOADING', 0)};
+      final api = await ref.read(serversProvider.notifier).api(b.serverUuid);
       await ref.read(downloadServiceProvider).download(b, f, api, (p, s) {
-        state = {...state, key(b.uuid, f): DownloadInfo(s, p)};
+        state = {...state, k: DownloadInfo(s, p)};
       });
-    } catch (e) {
-      log.e('Download failed: $e');
+    } catch (e, st) {
+      if (e is DioException && CancelToken.isCancel(e)) return;
+      log.e('Download failed for ${b.uuid} (${f.apiName}): ${describe(e)}', error: e, stackTrace: st);
+      state = {...state, k: DownloadInfo('ERROR', 0, describe(e))};
     }
   }
 

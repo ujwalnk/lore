@@ -19,7 +19,7 @@ positions and statuses carry over.
 | expo-file-system downloads                   | `dio` download + `archive` extraction                |
 | expo-keep-awake                              | `wakelock_plus`                                      |
 | expo-image                                   | `cached_network_image` (authenticated)               |
-| Bookerly / OpenDyslexic / YoungSerif fonts   | bundled in `assets/fonts`                            |
+| Bookerly / OpenDyslexic / YoungSerif fonts   | bundled in `assets/fonts` (+ Inter for UI, Literata for reading, both OFL) |
 
 Features: server login (browser or QR), library with shelves (on this device, currently reading,
 next up, start reading, recently added, collections), series/author/narrator/tag pages, search,
@@ -47,8 +47,9 @@ flutter run
 
 Notes
 * `just_audio_background` allows a single `AudioPlayer`; the app shares one for audiobook and readaloud.
-* The default reader font is **Bookerly** (bundled). The RN app used Literata via Google Fonts;
-  add the Literata `.ttf` under *Settings → Custom fonts* if you want it.
+* The default reader font is **Literata** (bundled); Bookerly and OpenDyslexic are still selectable.
+* App chrome uses Material 3 with dynamic colour (wallpaper palette on Android 12+, brand seed otherwise);
+  light / dark / auto is in Settings. Reader themes (Day / Sepia / Night / custom) apply only inside the reader.
 * iOS: after `flutter create`, set a deployment target of 13.0+ in `ios/Podfile`.
 * The source has not been compiled in the authoring environment (no Flutter SDK available);
   run `flutter analyze` first and expect small API drift fixes depending on your Flutter / package versions.

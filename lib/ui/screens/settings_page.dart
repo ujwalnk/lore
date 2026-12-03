@@ -6,7 +6,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:path/path.dart' as p;
 
-import '../../core/theme.dart';
+import 'package:flutter/services.dart';
+
+import '../../core/theme.dart' show parseHex, toHex;
 import '../../models/prefs.dart';
 import '../../providers/providers.dart';
 import '../../reader/reader_page.dart' show ensureFontsDir;
@@ -49,16 +51,29 @@ class SettingsPage extends ConsumerWidget {
         ListTile(leading: const Icon(Icons.add), title: const Text('Add server'), onTap: () => context.push('/server')),
         const Divider(),
         const _Header('Appearance'),
-        ListTile(
-          title: const Text('Dark mode'),
-          trailing: DropdownButton<String>(
-            value: prefs.darkMode,
-            items: const [DropdownMenuItem(value: 'auto', child: Text('Auto')), DropdownMenuItem(value: 'on', child: Text('On')), DropdownMenuItem(value: 'off', child: Text('Off'))],
-            onChanged: (v) => set((x) => x.copyWith(darkMode: v)),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          child: SegmentedButton<String>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(value: 'auto', icon: Icon(Icons.brightness_auto_outlined), label: Text('Auto')),
+              ButtonSegment(value: 'off', icon: Icon(Icons.light_mode_outlined), label: Text('Light')),
+              ButtonSegment(value: 'on', icon: Icon(Icons.dark_mode_outlined), label: Text('Dark')),
+            ],
+            selected: {prefs.darkMode},
+            onSelectionChanged: (s) => set((x) => x.copyWith(darkMode: s.first)),
           ),
         ),
+        SwitchListTile(
+          title: const Text('Dynamic colour'),
+          subtitle: const Text('Use your wallpaper colours (Android 12+)'),
+          value: prefs.dynamicColor,
+          onChanged: (v) => set((x) => x.copyWith(dynamicColor: v)),
+        ),
+        const _Header('Reader'),
         ListTile(
           title: const Text('Light reader theme'),
+          subtitle: const Text('Applies only while reading a book'),
           trailing: DropdownButton<String>(
             value: prefs.colorThemes.any((t) => t.name == prefs.lightTheme && !t.isDark) ? prefs.lightTheme : null,
             items: [for (final t in prefs.colorThemes.where((t) => !t.isDark)) DropdownMenuItem(value: t.name, child: Text(t.name))],
@@ -103,19 +118,40 @@ class _Header extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-        child: Text(text, style: Theme.of(context).textTheme.titleSmall?.copyWith(color: AppColors.primary)),
+        child: Text(text, style: Theme.of(context).textTheme.titleSmall?.copyWith(color: Theme.of(context).colorScheme.primary)),
       );
 }
 
-class LogPage extends StatelessWidget {
+class LogPage extends StatefulWidget {
   const LogPage({super.key});
   @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Logs')),
-        body: ListView(padding: const EdgeInsets.all(12), children: [
-          for (final l in LogBuffer.lines.reversed) Text(l, style: const TextStyle(fontFamily: 'monospace', fontSize: 11)),
-        ]),
-      );
+  State<LogPage> createState() => _LogPageState();
+}
+
+class _LogPageState extends State<LogPage> {
+  @override
+  Widget build(BuildContext context) {
+    final lines = LogBuffer.lines.reversed.toList();
+    return Scaffold(
+      appBar: AppBar(title: const Text('Logs'), actions: [
+        IconButton(icon: const Icon(Icons.refresh), tooltip: 'Refresh', onPressed: () => setState(() {})),
+        IconButton(
+          icon: const Icon(Icons.copy_all_outlined),
+          tooltip: 'Copy all',
+          onPressed: () async {
+            await Clipboard.setData(ClipboardData(text: LogBuffer.lines.join('\n')));
+            if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Logs copied')));
+          },
+        ),
+        IconButton(icon: const Icon(Icons.delete_sweep_outlined), tooltip: 'Clear', onPressed: () => setState(LogBuffer.lines.clear)),
+      ]),
+      body: lines.isEmpty
+          ? const Center(child: Text('No log entries yet'))
+          : ListView(padding: const EdgeInsets.all(12), children: [
+              for (final l in lines) SelectableText(l, style: const TextStyle(fontFamily: 'monospace', fontSize: 11)),
+            ]),
+    );
+  }
 }
 
 class CustomThemesPage extends ConsumerWidget {

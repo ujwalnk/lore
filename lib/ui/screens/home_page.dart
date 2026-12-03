@@ -42,7 +42,9 @@ class HomePage extends ConsumerWidget {
               Expanded(
                 child: GestureDetector(
                   onTap: () => context.push('/search'),
-                  child: AbsorbPointer(child: TextField(decoration: const InputDecoration(hintText: 'Search', prefixIcon: Icon(Icons.search)))),
+                  child: const AbsorbPointer(
+                    child: SearchBar(hintText: 'Search your library', leading: Icon(Icons.search)),
+                  ),
                 ),
               ),
               PopupMenuButton<String>(
