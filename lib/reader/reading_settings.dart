@@ -7,7 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:path/path.dart' as pth;
 import 'package:path_provider/path_provider.dart';
 
-import '../core/theme.dart';
+import '../core/theme.dart' show parseHex;
 import '../models/prefs.dart';
 import '../providers/providers.dart';
 import 'reader_js.dart' show systemFontChoices;
@@ -126,7 +126,7 @@ class _ReadingSettingsSheetState extends ConsumerState<ReadingSettingsSheet> {
 
     Widget heading(String text) => Padding(
           padding: const EdgeInsets.only(top: 14, bottom: 2),
-          child: Text(text, style: Theme.of(context).textTheme.titleSmall?.copyWith(color: AppColors.primary)),
+          child: Text(text, style: Theme.of(context).textTheme.titleSmall?.copyWith(color: Theme.of(context).colorScheme.primary)),
         );
 
     Widget sw(String title, bool value, ValueChanged<bool> onChanged, {String? subtitle}) => SwitchListTile(
@@ -277,7 +277,7 @@ class _ReadingSettingsSheetState extends ConsumerState<ReadingSettingsSheet> {
               label: Text(t.name, style: TextStyle(color: parseHex(t.foreground))),
               backgroundColor: parseHex(t.background),
               selectedColor: parseHex(t.background),
-              side: BorderSide(color: (t.isDark ? p.darkTheme : p.lightTheme) == t.name ? AppColors.primary : Colors.grey, width: 2),
+              side: BorderSide(color: (t.isDark ? p.darkTheme : p.lightTheme) == t.name ? Theme.of(context).colorScheme.primary : Colors.grey, width: 2),
               selected: (t.isDark ? p.darkTheme : p.lightTheme) == t.name,
               onSelected: (_) => set((x) => t.isDark ? x.copyWith(darkTheme: t.name) : x.copyWith(lightTheme: t.name)),
             ),

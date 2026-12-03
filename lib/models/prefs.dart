@@ -34,6 +34,7 @@ class ColorTheme {
 /// the field list there rather than this file when adding options.
 class Preferences {
   final String darkMode;
+  final bool dynamicColor;
   final List<ColorTheme> colorThemes;
   final String lightTheme;
   final String darkTheme;
@@ -106,6 +107,7 @@ class Preferences {
 
   const Preferences({
     this.darkMode = 'auto',
+    this.dynamicColor = false,
     this.colorThemes = defaultThemes,
     this.lightTheme = 'Day',
     this.darkTheme = 'Night',
@@ -297,6 +299,7 @@ class Preferences {
 
   Preferences copyWith({
     String? darkMode,
+    bool? dynamicColor,
     List<ColorTheme>? colorThemes,
     String? lightTheme,
     String? darkTheme,
@@ -368,6 +371,7 @@ class Preferences {
     double? readaloudSpeed,
   }) => Preferences(
     darkMode: darkMode ?? this.darkMode,
+    dynamicColor: dynamicColor ?? this.dynamicColor,
     colorThemes: colorThemes ?? this.colorThemes,
     lightTheme: lightTheme ?? this.lightTheme,
     darkTheme: darkTheme ?? this.darkTheme,
@@ -442,6 +446,7 @@ class Preferences {
 
   Map<String, dynamic> toJson() => {
     'darkMode': darkMode,
+    'dynamicColor': dynamicColor,
     'colorThemes': colorThemes.map((e) => e.toJson()).toList(),
     'lightTheme': lightTheme,
     'darkTheme': darkTheme,
@@ -521,6 +526,7 @@ class Preferences {
     final legacyV = (j['marginV'] as num?)?.toDouble();
     return Preferences(
       darkMode: j['darkMode'] ?? d.darkMode,
+      dynamicColor: j['dynamicColor'] ?? d.dynamicColor,
       colorThemes: _mergeThemes(
         (j['colorThemes'] as List?)
             ?.map((e) => ColorTheme.fromJson((e as Map).cast()))

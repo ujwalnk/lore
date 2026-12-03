@@ -6,6 +6,7 @@ import sys
 FIELDS = [
     # ---- app / theme
     ("darkMode", "String", "'auto'"),
+    ("dynamicColor", "bool", "false"),   # used by lib/main.dart; CHECK default vs your git history
     ("colorThemes", "List<ColorTheme>", "defaultThemes"),
     ("lightTheme", "String", "'Day'"),
     ("darkTheme", "String", "'Night'"),
@@ -90,7 +91,7 @@ FIELDS = [
 
 # Keys that only exist to restyle the reader (used by "Reset reading style").
 STYLE_KEYS = [n for n, _, _ in FIELDS if n not in (
-    "darkMode", "colorThemes", "lightTheme", "darkTheme", "customFonts",
+    "darkMode", "dynamicColor", "colorThemes", "lightTheme", "darkTheme", "customFonts",
     "animation", "showReaderUi", "rewindEnabled", "rewindAfterInterruption",
     "rewindAfterBreak", "audioSpeed", "readaloudSpeed")]
 
