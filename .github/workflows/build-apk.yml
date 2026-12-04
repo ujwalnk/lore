@@ -1,0 +1,71 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version from pubspec.yaml
+        id: version
+        run: |
+          # "version: 0.1.0+3" -> "0.1.0" (build number after '+' is dropped)
+          VERSION=$(grep -E '^version:' pubspec.yaml | head -1 | sed -E 's/^version:[[:space:]]*//; s/[[:space:]]*#.*$//; s/\+.*$//' | tr -d '"'"'"' \r')
+          if [ -z "$VERSION" ]; then
+            echo "Could not read version from pubspec.yaml" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "APK will be named Lore-$VERSION.apk"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      # The repo may not contain the full android/ scaffolding (gradle wrapper,
+      # settings.gradle, res/, MainActivity). `flutter create` only adds missing
+      # files and never overwrites existing ones, so it is safe to run always.
+      - name: Ensure Android scaffolding exists
+        run: flutter create --platforms=android --org com.example --project-name lore .
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Generate launcher icons
+        run: dart run flutter_launcher_icons
+
+      - name: Build release APK
+        run: flutter build apk --release
+
+      - name: Rename APK
+        run: |
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-release.apk "dist/Lore-${{ steps.version.outputs.version }}.apk"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lore-${{ steps.version.outputs.version }}
+          path: dist/Lore-${{ steps.version.outputs.version }}.apk
+          if-no-files-found: error
+
+      - name: Attach APK to GitHub release (tag pushes only)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/Lore-${{ steps.version.outputs.version }}.apk
