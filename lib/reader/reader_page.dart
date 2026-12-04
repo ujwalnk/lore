@@ -46,8 +46,9 @@ Future<String> ensureFontsDir() async {
 
 class ReaderPage extends ConsumerStatefulWidget {
   final String uuid;
-  final BookFormat format; // ebook | readaloud
-  const ReaderPage({super.key, required this.uuid, required this.format});
+  final BookFormat format; // ebook | readaloud (= open with read-aloud on)
+  final bool autoplay; // start the read-aloud right away
+  const ReaderPage({super.key, required this.uuid, required this.format, this.autoplay = false});
   @override
   ConsumerState<ReaderPage> createState() => _ReaderPageState();
 }
@@ -69,7 +70,14 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
   double? _drag;
   int _page = 0, _pages = 1; // pages of the current chapter (paginated mode)
 
-  bool get _isReadaloud => widget.format == BookFormat.readaloud;
+  // Read-aloud is a toggle inside the reader, not a separate mode.
+  late bool _ra = widget.format == BookFormat.readaloud;
+  BookFormat _pkgFormat = BookFormat.ebook; // which download the text comes from
+  String? _fragment; // first visible / active sentence
+  Future<void>? _audioOpen;
+
+  /// The loaded EPUB carries sentence timings, so read-aloud can be switched on.
+  bool get _hasRaPkg => _pkgFormat == BookFormat.readaloud;
 
   // `ref` throws "Cannot use ref after the widget was disposed" inside
   // dispose(), so grab what dispose() needs up front.
@@ -93,7 +101,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     WakelockPlus.disable();
     _server?.close();
-    if (_isReadaloud) _player.pause();
+    if (_ra) _player.pauseReadaloudOf(widget.uuid);
     _positions.flush();
     super.dispose();
   }
@@ -107,7 +115,12 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
     try {
       final book = ref.read(libraryProvider).byUuid(widget.uuid);
       if (book == null) throw Exception('Book not found');
-      final root = await DownloadService.pathFor(book.uuid, widget.format);
+      // Prefer the readaloud copy whenever it is on the device: it is the same
+      // text plus sentence timings, so read-aloud can be toggled without reloading.
+      final dl = ref.read(downloadsProvider);
+      bool onDevice(BookFormat f) => book.has(f) && (dl['${book.uuid}|${f.apiName}']?.done ?? false);
+      _pkgFormat = (widget.format == BookFormat.readaloud || onDevice(BookFormat.readaloud)) ? BookFormat.readaloud : BookFormat.ebook;
+      final root = await DownloadService.pathFor(book.uuid, _pkgFormat);
       final pkg = await EpubPackage.load(root);
       if (pkg.spine.isEmpty) throw Exception('This EPUB has no readable content');
       final fonts = await ensureFontsDir();
@@ -119,9 +132,16 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
       var idx = 0;
       Map<String, dynamic>? target;
       final pos = ref.read(libraryProvider).positions[book.uuid]?.locator;
+      BookLocator? audioStart = pos;
       if (pos != null && pos.type.startsWith('audio')) {
-        // Came over from the audiobook: only the overall progress carries across.
-        if (pos.totalProgression != null) {
+        // Came over from the audiobook: find the sentence being narrated.
+        final clip = pkg.clipForAudioLocator(pos);
+        if (clip != null && pkg.spineIndexOf(clip.textHref) >= 0) {
+          idx = pkg.spineIndexOf(clip.textHref);
+          target = {'fragment': clip.fragment};
+          audioStart = BookLocator.create(href: clip.textHref, type: 'application/xhtml+xml', fragments: [clip.fragment]);
+        } else if (pos.totalProgression != null) {
+          // No sentence timings: only the overall progress carries across.
           final r = pkg.locateTotal(pos.totalProgression!);
           idx = r.$1;
           target = {'progression': r.$2};
@@ -146,11 +166,11 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
         _target = target;
         _progression = (target?['progression'] as num?)?.toDouble() ?? 0;
       });
-      if (_isReadaloud) {
+      if (_ra && _hasRaPkg) {
         // Prepare audio in the background; the reader works without it.
-        ref.read(playerProvider.notifier).open(book, BookFormat.readaloud, start: pos).catchError((e) {
-          log.e('readaloud audio failed: $e');
-        });
+        _startReadaloud(at: audioStart, play: widget.autoplay);
+      } else if (_ra) {
+        setState(() => _ra = false);
       }
     } catch (e, st) {
       log.e('reader init failed: $e\n$st');
@@ -166,6 +186,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
     setState(() {
       _spine = i;
       _target = target;
+      _fragment = null;
       _ready = false;
       _progression = (target?['progression'] as num?)?.toDouble() ?? 0;
     });
@@ -205,12 +226,13 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
     final theme = prefs.activeTheme(MediaQuery.platformBrightnessOf(context));
     final href = _pkg!.spine[_spine].href;
     final clip = ref.read(playerProvider).clip;
-    final activeFragment = (_isReadaloud && clip != null && clip.textHref == href && _follow) ? clip.fragment : null;
+    final activeFragment = (_ra && clip != null && clip.textHref == href && _follow) ? clip.fragment : null;
     return {
       'css': buildReaderCss(prefs, theme),
       'cfg': _cfg(prefs, theme),
       'target': _target,
-      'fragments': _isReadaloud ? _pkg!.clipsFor(href).map((c) => c.fragment).toList() : <String>[],
+      'fragments': _hasRaPkg ? _pkg!.clipsFor(href).map((c) => c.fragment).toList() : <String>[],
+      'readaloud': _ra,
       'highlights': _chapterHighlights(href),
       'activeFragment': activeFragment,
     };
@@ -283,9 +305,12 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
   void _registerHandlers(InAppWebViewController c) {
     c.addJavaScriptHandler(handlerName: 'ready', callback: (_) {
       if (mounted) setState(() => _ready = true);
+      // Audio may have been prepared before the page was ready.
+      if (_ra) _onClip(ref.read(playerProvider).clip);
     });
     c.addJavaScriptHandler(handlerName: 'progress', callback: (args) {
       final m = (args.first as Map).cast<String, dynamic>();
+      _fragment = m['fragment'] as String?;
       _page = (m['page'] as num?)?.toInt() ?? 0;
       _pages = (m['pages'] as num?)?.toInt() ?? 1;
       _onProgress((m['progression'] as num).toDouble(), m['fragment'] as String?);
@@ -328,15 +353,17 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
       if (text.isEmpty || !mounted) return;
       showModalBottomSheet(context: context, builder: (_) => SafeArea(child: Padding(padding: const EdgeInsets.all(20), child: Text(text))));
     });
-    c.addJavaScriptHandler(handlerName: 'seekFragment', callback: (args) {
+    // Long press on a sentence while reading aloud: move the narration there.
+    c.addJavaScriptHandler(handlerName: 'seekFragment', callback: (args) async {
+      if (!_ra || _book == null) return;
       final id = (args.first as Map)['id'] as String;
-      final href = _pkg!.spine[_spine].href;
-      final clip = _pkg!.clipsFor(href).where((c) => c.fragment == id).firstOrNull;
+      final clip = _pkg!.clipFor(_pkg!.spine[_spine].href, id);
       if (clip == null) return;
+      HapticFeedback.selectionClick();
       _follow = true;
-      final ctl = ref.read(playerProvider.notifier);
-      ctl.seekToClip(clip);
-      if (!ref.read(playerProvider).playing) ctl.play();
+      _fragment = id;
+      _web?.evaluateJavascript(source: 'ST.setClip(${jsonEncode(id)}, false)');
+      await _startReadaloud(at: _locatorOfClip(clip), play: true);
     });
   }
 
@@ -368,7 +395,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
   // -------------------------------------------------------------- read aloud
   void _onClip(MediaClip? clip) {
     final pkg = _pkg;
-    if (clip == null || pkg == null || !_isReadaloud || _web == null) return;
+    if (clip == null || pkg == null || !_ra || _web == null) return;
     final st = ref.read(playerProvider);
     if (st.book?.uuid != widget.uuid || st.format != BookFormat.readaloud) return;
     final idx = pkg.spineIndexOf(clip.textHref);
@@ -379,6 +406,67 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
     }
     if (!_ready) return;
     _web!.evaluateJavascript(source: 'window.ST&&ST.setClip(${jsonEncode(clip.fragment)}, $_follow)');
+  }
+
+  BookLocator _locatorOfClip(MediaClip c) =>
+      BookLocator.create(href: c.textHref, type: 'application/xhtml+xml', fragments: [c.fragment]);
+
+  /// Locator of the sentence at the top of the page (or null if unknown).
+  BookLocator? _visibleLocator() {
+    final f = _fragment;
+    if (f == null || _pkg == null) return null;
+    return BookLocator.create(href: _pkg!.spine[_spine].href, type: 'application/xhtml+xml', fragments: [f]);
+  }
+
+  /// Load the readaloud audio (if needed), put it on [at] (default: what is on
+  /// the page) and optionally play.
+  Future<void> _startReadaloud({BookLocator? at, bool play = true}) async {
+    final book = _book;
+    if (book == null || _pkg == null) return;
+    final ctl = ref.read(playerProvider.notifier);
+    try {
+      final start = at ?? _visibleLocator() ?? ref.read(libraryProvider).positions[book.uuid]?.locator;
+      final wasLoaded = ctl.isLoaded(book, BookFormat.readaloud);
+      await (_audioOpen ??= ctl.open(book, BookFormat.readaloud, start: start).whenComplete(() => _audioOpen = null));
+      if (!mounted || !_ra) return;
+      if (wasLoaded && start != null) {
+        // Already loaded from earlier: move it to where the reader is now.
+        final frag = start.fragments.where((f) => !f.startsWith('t=')).firstOrNull;
+        final clip = frag == null ? null : _pkg!.clipFor(start.hrefPath, frag);
+        if (clip != null) await ctl.seekToClip(clip);
+      }
+      _follow = true;
+      final clip = ref.read(playerProvider).clip;
+      if (clip != null) _onClip(clip);
+      if (play) await ctl.play();
+    } catch (e) {
+      log.e('readaloud audio failed: $e');
+    }
+  }
+
+  /// Top-bar read-aloud button.
+  Future<void> _toggleReadaloud() async {
+    final book = _book!;
+    if (_ra) {
+      setState(() => _ra = false);
+      _web?.evaluateJavascript(source: 'ST.setReadaloud(false)');
+      await _player.pause();
+      return;
+    }
+    final info = ref.read(downloadsProvider)['${book.uuid}|${BookFormat.readaloud.apiName}'];
+    if (info == null || !info.done) {
+      if (info == null || !info.active) ref.read(downloadsProvider.notifier).start(book, BookFormat.readaloud);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('The readaloud isn\u2019t on this device yet \u2013 downloading it now.')));
+      return;
+    }
+    if (!_hasRaPkg) {
+      // Opened on the plain ebook before the readaloud arrived: reopen on it.
+      context.pushReplacement(routeFor(book, BookFormat.readaloud, play: true));
+      return;
+    }
+    setState(() => _ra = true);
+    _web?.evaluateJavascript(source: 'ST.setReadaloud(true)');
+    await _startReadaloud(play: true);
   }
 
   Future<void> _togglePlay() async {
@@ -525,7 +613,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
           if (prefs.showHeader || prefs.showFooter) _headerFooter(prefs, fg, total),
           if (!_ready) Positioned.fill(child: IgnorePointer(child: Container(color: bg, child: Center(child: CircularProgressIndicator(color: fg))))),
           if (_showUi) _topBar(context, fg, bg),
-          if (_showUi || (_isReadaloud && player.playing)) _bottomBar(context, fg, bg, total, player),
+          if (_showUi || (_ra && player.playing)) _bottomBar(context, fg, bg, total, player),
           if (_selection != null) _selectionBar(context),
         ]),
     );
@@ -592,8 +680,15 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
             IconButton(icon: Icon(Icons.bookmark_add_rounded, color: fg), onPressed: _addBookmark),
             IconButton(icon: Icon(Icons.format_list_bulleted_rounded, color: fg), onPressed: _openNavigation),
             IconButton(icon: Icon(Icons.text_fields_rounded, color: fg), onPressed: _openSettings),
-            // Same button in ebook and readaloud mode: jump to the audiobook.
-            FormatSwitchButton(book: _book!, from: widget.format, color: fg),
+            // Read-aloud is a toggle here; the switch button leaves for the audiobook.
+            if (_book!.hasReadaloud)
+              IconButton(
+                icon: Icon(Icons.record_voice_over_rounded, color: fg),
+                tooltip: _ra ? 'Stop read aloud' : 'Read aloud',
+                style: IconButton.styleFrom(backgroundColor: _ra ? fg.withValues(alpha: .24) : null),
+                onPressed: _toggleReadaloud,
+              ),
+            FormatSwitchButton(book: _book!, from: BookFormat.ebook, color: fg),
             const SizedBox(width: 4),
           ]),
         ),
@@ -629,7 +724,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
                   ),
                 ),
               ]),
-            if (_isReadaloud)
+            if (_ra)
               Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
                 IconButton(icon: Icon(Icons.replay_10_rounded, color: fg), onPressed: mine ? () => ctl.skip(-15) : null),
                 IconButton(
@@ -686,7 +781,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
   }
 
   void _openSettings() {
-    showModalBottomSheet(context: context, isScrollControlled: true, builder: (_) => ReadingSettingsSheet(hasReadaloud: _isReadaloud));
+    showModalBottomSheet(context: context, isScrollControlled: true, builder: (_) => ReadingSettingsSheet(hasReadaloud: _hasRaPkg));
   }
 
   void _openNavigation() {

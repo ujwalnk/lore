@@ -213,7 +213,9 @@ class PlayerController extends Notifier<PlayerState> {
     var idx = 0;
     var pos = Duration.zero;
     if (start != null) {
-      final loc = _locateAudio(start, tracks);
+      // Coming from the reader: map the sentence on screen to the audiobook.
+      final fromText = format == BookFormat.audiobook && !start.type.startsWith('audio') ? await _locateFromText(book, start, tracks) : null;
+      final loc = fromText ?? _locateAudio(start, tracks);
       idx = loc.$1;
       pos = loc.$2;
     }
@@ -241,22 +243,44 @@ class PlayerController extends Notifier<PlayerState> {
     if (idx >= 0 && t != null) return (idx, Duration(milliseconds: (t * 1000).round()));
     // epub locator -> find the clip for that fragment
     if (_package != null && l.fragments.isNotEmpty) {
-      final frag = l.fragments.first;
-      final clip = _package!.clips.where((c) => c.fragment == frag).firstOrNull;
+      final clip = _package!.clipFor(l.hrefPath, l.fragments.first);
       if (clip != null) {
         final i = tracks.indexWhere((x) => x.href == clip.audioHref);
         if (i >= 0) return (i, Duration(milliseconds: (clip.start * 1000).round()));
       }
     }
     final tp = l.totalProgression;
-    if (tp != null) {
-      final total = tracks.fold<Duration>(Duration.zero, (a, b) => a + b.duration);
-      final target = Duration(milliseconds: (total.inMilliseconds * tp).round());
-      for (var i = 0; i < tracks.length; i++) {
-        if (_offsets[i] + tracks[i].duration >= target) return (i, target - _offsets[i]);
-      }
+    return tp == null ? (0, Duration.zero) : _locateFraction(tp, tracks);
+  }
+
+  (int, Duration) _locateFraction(double f, List<Track> tracks) {
+    final total = tracks.fold<Duration>(Duration.zero, (a, b) => a + b.duration);
+    final target = Duration(milliseconds: (total.inMilliseconds * f.clamp(0.0, 1.0)).round());
+    for (var i = 0; i < tracks.length; i++) {
+      if (_offsets[i] + tracks[i].duration >= target) return (i, target - _offsets[i]);
     }
     return (0, Duration.zero);
+  }
+
+  /// A position in the ebook / readaloud text -> the matching spot in the
+  /// audiobook, using the readaloud's sentence timings. Null when there is no
+  /// readaloud on the device (the caller then falls back to the overall %).
+  Future<(int, Duration)?> _locateFromText(Book book, BookLocator l, List<Track> tracks) async {
+    try {
+      final dl = ref.read(downloadsProvider)['${book.uuid}|${BookFormat.readaloud.apiName}'];
+      if (dl == null || !dl.done) return null;
+      final pkg = await EpubPackage.load(await DownloadService.pathFor(book.uuid, BookFormat.readaloud));
+      final frag = l.fragments.where((f) => !f.startsWith('t=')).firstOrNull;
+      final clip = (frag == null ? null : pkg.clipFor(l.hrefPath, frag)) ?? pkg.clipAtProgress(l.hrefPath, l.progression ?? 0);
+      if (clip == null) return null;
+      final key = EpubPackage.audioKey(clip.audioHref);
+      final i = tracks.indexWhere((t) => EpubPackage.audioKey(t.href) == key);
+      if (i >= 0) return (i, Duration(milliseconds: (clip.start * 1000).round()));
+      return _locateFraction(pkg.audioFraction(clip), tracks);
+    } catch (e) {
+      log.w('text -> audiobook position failed: $e');
+      return null;
+    }
   }
 
   // --------------------------------------------------------------- controls
@@ -272,6 +296,12 @@ class PlayerController extends Notifier<PlayerState> {
   }
 
   Future<void> pause() => player.pause();
+
+  /// Pause only if the player is currently running [uuid]'s readaloud (so a
+  /// closing reader can't stop an audiobook that just took over the player).
+  void pauseReadaloudOf(String uuid) {
+    if (state.book?.uuid == uuid && state.format == BookFormat.readaloud) player.pause();
+  }
   Future<void> toggle() => player.playing ? pause() : play();
 
   Future<void> skip(double seconds) async {

@@ -12,6 +12,7 @@ const readerScript = r'''
 if (window.ST) return;
 var ST = window.ST = {};
 var cfg = {scroll:false, columns:'auto', maxCols:2, mt:22, mb:22, ml:22, mr:22, gapPct:0, maxInline:720, maxBlock:1440};
+var raOn = false, lpTimer = null, lpFired = false;
 var activeId = null, fragList = [], fragSet = {}, hl = [], relayoutTimer = null, repTimer = null, selTimer = null;
 
 function call(n, d){ try { return window.flutter_inappwebview.callHandler(n, d); } catch(e) {} }
@@ -435,6 +436,14 @@ ST.setClip = function(id, scroll){
   if (scroll) showEl(el, false); else report();
 };
 ST.clearClip = function(){ ST.setClip(null, false); };
+// Read-aloud on/off. Sentences stay known (fragList) either way, so the reader
+// can still report the visible sentence; only highlight / long-press depend on raOn.
+ST.setReadaloud = function(on){
+  raOn = !!on;
+  styleEl('st-ra-lock').textContent = '.st-ra-on, .st-ra-on *{-webkit-user-select:none!important;user-select:none!important;-webkit-touch-callout:none!important}';
+  document.documentElement.classList.toggle('st-ra-on', raOn);
+  if (!raOn) ST.setClip(null, false);
+};
 
 // ---- footnotes
 function footnote(a){
@@ -450,8 +459,27 @@ function footnote(a){
 
 // ---- input
 var sx = 0, sy = 0;
-document.addEventListener('touchstart', function(e){ var t = e.changedTouches[0]; sx = t.clientX; sy = t.clientY; }, {passive: true});
+function fragOf(n){
+  while (n && n !== document.body) { if (n.id && fragSet[n.id]) return n.id; n = n.parentElement; }
+  return null;
+}
+function cancelLp(){ clearTimeout(lpTimer); }
+document.addEventListener('touchstart', function(e){
+  var t = e.changedTouches[0]; sx = t.clientX; sy = t.clientY; lpFired = false; cancelLp();
+  if (!raOn || e.touches.length !== 1) return;
+  var id = fragOf(e.target);
+  if (!id) return;
+  // Long press on a sentence while reading aloud: jump the narration there.
+  lpTimer = setTimeout(function(){ lpFired = true; ST.clearSelection(); call('seekFragment', {id: id}); }, 450);
+}, {passive: true});
+document.addEventListener('touchmove', function(e){
+  var t = e.changedTouches[0];
+  if (Math.abs(t.clientX - sx) > 10 || Math.abs(t.clientY - sy) > 10) cancelLp();
+}, {passive: true});
+document.addEventListener('touchcancel', cancelLp, {passive: true});
+document.addEventListener('contextmenu', function(e){ if (raOn) e.preventDefault(); }, true);
 document.addEventListener('touchend', function(e){
+  cancelLp();
   if (cfg.scroll) return;
   var s = window.getSelection(); if (s && !s.isCollapsed) return;
   var t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy;
@@ -459,6 +487,7 @@ document.addEventListener('touchend', function(e){
 }, {passive: true});
 
 document.addEventListener('click', function(e){
+  if (lpFired) { lpFired = false; e.preventDefault(); e.stopPropagation(); return; }
   var s = window.getSelection();
   if (s && !s.isCollapsed) return;
   var a = e.target.closest && e.target.closest('a[href]');
@@ -480,11 +509,6 @@ document.addEventListener('click', function(e){
   if (y < H() * 0.12) { call('toggleUi', null); return; }
   if (!cfg.scroll && x < w * 0.2) { ST.prev(); return; }
   if (!cfg.scroll && x > w * 0.8) { ST.next(); return; }
-  var n = e.target;
-  while (n && n !== document.body) {
-    if (n.id && fragSet[n.id]) { call('seekFragment', {id: n.id}); return; }
-    n = n.parentElement;
-  }
   call('toggleUi', null);
 }, true);
 
@@ -495,6 +519,7 @@ ST.init = function(c){
   try { classifyBook(); } catch(e) {}
   applyCss(c.css, c.cfg);
   ST.setFragments(c.fragments);
+  ST.setReadaloud(c.readaloud);
   var go = function(){
     restyle();
     ST.setHighlights(c.highlights);

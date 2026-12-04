@@ -12,7 +12,8 @@ import '../widgets/mini_player.dart';
 
 class ListenPage extends ConsumerStatefulWidget {
   final String uuid;
-  const ListenPage({super.key, required this.uuid});
+  final bool autoplay;
+  const ListenPage({super.key, required this.uuid, this.autoplay = false});
   @override
   ConsumerState<ListenPage> createState() => _ListenPageState();
 }
@@ -33,7 +34,7 @@ class _ListenPageState extends ConsumerState<ListenPage> {
     if (book == null) return;
     try {
       final start = lib.positions[book.uuid]?.locator;
-      await ref.read(playerProvider.notifier).open(book, BookFormat.audiobook, start: start);
+      await ref.read(playerProvider.notifier).open(book, BookFormat.audiobook, start: start, autoplay: widget.autoplay);
     } catch (e) {
       setState(() => _error = '$e');
     }

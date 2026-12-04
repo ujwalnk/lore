@@ -7,20 +7,25 @@ import '../../models/book.dart';
 import '../../providers/providers.dart';
 
 /// Route that opens [f] of [book]: the audiobook player, or the (single) reader
-/// for ebook and readaloud.
-String routeFor(Book book, BookFormat f) =>
-    f == BookFormat.audiobook ? '/listen/${book.uuid}' : '/read/${book.uuid}?format=${f.apiName}';
+/// for ebook and readaloud. [play] asks the destination to start playing.
+String routeFor(Book book, BookFormat f, {bool play = false}) {
+  final base = f == BookFormat.audiobook ? '/listen/${book.uuid}' : '/read/${book.uuid}?format=${f.apiName}';
+  if (!play) return base;
+  return base.contains('?') ? '$base&play=1' : '$base?play=1';
+}
 
-/// Where the top-right switch button leads from [from]:
-///   ebook / readaloud -> audiobook,   audiobook -> ebook (or readaloud).
-/// Null when the book has no other format to switch to.
+/// There are two modes: ebook (the reader, with read-aloud as a toggle inside
+/// it) and audiobook. Where the top-right switch button leads from [from]:
+///   reader -> audiobook,   audiobook -> reader (on the readaloud copy when
+///   there is one, so read-aloud is on straight away).
+/// Null when the book has no other mode to switch to.
 BookFormat? switchTarget(Book book, BookFormat from, Map<String, DownloadInfo> dl) {
   if (from != BookFormat.audiobook) return book.hasAudiobook ? BookFormat.audiobook : null;
   bool onDevice(BookFormat f) => book.has(f) && (dl['${book.uuid}|${f.apiName}']?.done ?? false);
-  if (onDevice(BookFormat.ebook)) return BookFormat.ebook;
   if (onDevice(BookFormat.readaloud)) return BookFormat.readaloud;
-  if (book.hasEbook) return BookFormat.ebook;
+  if (onDevice(BookFormat.ebook)) return BookFormat.ebook;
   if (book.hasReadaloud) return BookFormat.readaloud;
+  if (book.hasEbook) return BookFormat.ebook;
   return null;
 }
 
@@ -45,15 +50,17 @@ class FormatSwitchButton extends ConsumerWidget {
       ));
       return;
     }
+    // Keep playing across the switch if audio was playing.
+    final wasPlaying = ref.read(playerProvider).playing;
     if (from == BookFormat.audiobook) {
-      // The ebook is silent: stop the audio and store where we were.
+      // Store where we were so the reader opens at the same sentence.
       final ctl = ref.read(playerProvider.notifier);
       await ctl.pause();
       await ctl.savePositionNow();
     }
     if (!context.mounted) return;
     // Replace rather than push, so Back still returns to the book page.
-    context.pushReplacement(routeFor(book, target));
+    context.pushReplacement(routeFor(book, target, play: wasPlaying));
   }
 
   @override

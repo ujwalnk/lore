@@ -2,6 +2,8 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 
+import '../models/locator.dart';
+
 String _norm(String path) {
   var s = Uri.decodeFull(path);
   s = p.posix.normalize(s);
@@ -87,6 +89,97 @@ class EpubPackage {
   List<MediaClip> clipsFor(String href) {
     final h = _norm(href);
     return clips.where((c) => c.textHref == h).toList();
+  }
+
+
+  // ---- audio <-> text mapping (readaloud clips)
+
+  /// Name used to match an audiobook track with the readaloud's audio file:
+  /// the file name without folder or extension, lower-cased.
+  static String audioKey(String href) => p.posix.basenameWithoutExtension(href).toLowerCase();
+
+  late final Map<String, List<MediaClip>> _byAudio = () {
+    final m = <String, List<MediaClip>>{};
+    for (final c in clips) {
+      (m[c.audioHref] ??= []).add(c);
+    }
+    for (final l in m.values) {
+      l.sort((a, b) => a.start.compareTo(b.start));
+    }
+    return m;
+  }();
+
+  /// Audio files in playing order with an estimated length (end of last clip).
+  late final List<(String, double)> audioSpans = [
+    for (final e in _byAudio.entries) (e.key, e.value.map((c) => c.end).fold<double>(0, (a, b) => b > a ? b : a)),
+  ];
+
+  /// The clip of sentence [fragment] in the chapter [href].
+  MediaClip? clipFor(String href, String fragment) {
+    final h = _norm(href);
+    return clips.where((c) => c.textHref == h && c.fragment == fragment).firstOrNull ??
+        clips.where((c) => c.fragment == fragment).firstOrNull;
+  }
+
+  /// Rough clip at [p] (0..1) through chapter [href]; for positions without a sentence.
+  MediaClip? clipAtProgress(String href, double p) {
+    final l = clipsFor(href);
+    if (l.isEmpty) return null;
+    return l[(p.clamp(0.0, 1.0) * (l.length - 1)).round()];
+  }
+
+  /// The clip playing at [seconds] into the audio file [audioHref].
+  MediaClip? clipAtAudio(String audioHref, double seconds) {
+    final l = _byAudio[audioHref];
+    if (l == null || l.isEmpty) return null;
+    var lo = 0, hi = l.length - 1, best = 0;
+    while (lo <= hi) {
+      final mid = (lo + hi) >> 1;
+      if (l[mid].start <= seconds) {
+        best = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return l[best];
+  }
+
+  /// The clip at [f] (0..1) of the book's total audio time.
+  MediaClip? clipAtAudioFraction(double f) {
+    final total = audioSpans.fold<double>(0, (a, s) => a + s.$2);
+    if (total <= 0) return clips.isEmpty ? null : clips.first;
+    var target = f.clamp(0.0, 1.0) * total;
+    for (final (href, len) in audioSpans) {
+      if (target <= len) return clipAtAudio(href, target);
+      target -= len;
+    }
+    return clips.isEmpty ? null : clips.last;
+  }
+
+  /// Where [c] sits in the book's total audio time, 0..1.
+  double audioFraction(MediaClip c) {
+    var total = 0.0, before = 0.0;
+    for (final (href, len) in audioSpans) {
+      if (href == c.audioHref) before = total + c.start;
+      total += len;
+    }
+    return total <= 0 ? 0 : (before / total).clamp(0.0, 1.0);
+  }
+
+  /// The sentence that matches an audiobook position: same-named audio file +
+  /// time if the readaloud kept the audiobook's files, else the same fraction
+  /// of the total audio.
+  MediaClip? clipForAudioLocator(BookLocator l) {
+    final t = l.audioTime;
+    if (t != null) {
+      final key = audioKey(l.hrefPath);
+      for (final href in _byAudio.keys) {
+        if (audioKey(href) == key) return clipAtAudio(href, t);
+      }
+    }
+    final f = l.totalProgression;
+    return f == null ? null : clipAtAudioFraction(f);
   }
 
   static Future<EpubPackage> load(String rootDir) async {

@@ -27,12 +27,13 @@ final router = GoRouter(
     GoRoute(path: '/custom-fonts', builder: (_, __) => const CustomFontsPage()),
     GoRoute(path: '/server', builder: (_, s) => ServerPage(serverUuid: s.uri.queryParameters['uuid'])),
     GoRoute(path: '/book/:uuid', builder: (_, s) => BookPage(uuid: s.pathParameters['uuid']!)),
-    GoRoute(path: '/listen/:uuid', builder: (_, s) => ListenPage(uuid: s.pathParameters['uuid']!)),
+    GoRoute(path: '/listen/:uuid', builder: (_, s) => ListenPage(uuid: s.pathParameters['uuid']!, autoplay: s.uri.queryParameters['play'] == '1')),
     GoRoute(
       path: '/read/:uuid',
       builder: (_, s) => ReaderPage(
         uuid: s.pathParameters['uuid']!,
         format: s.uri.queryParameters['format'] == 'readaloud' ? BookFormat.readaloud : BookFormat.ebook,
+        autoplay: s.uri.queryParameters['play'] == '1',
       ),
     ),
     GoRoute(
