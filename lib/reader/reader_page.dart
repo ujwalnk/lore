@@ -252,6 +252,11 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
     final tint = tints[p.rulerColor];
     return {
       'scroll': p.scroll,
+      // For the pull-past-the-end gesture in scroll mode.
+      'hasNext': _pkg != null && _spine + 1 < _pkg!.spine.length,
+      'hasPrev': _spine > 0,
+      'nextTitle': _pkg != null && _spine + 1 < _pkg!.spine.length ? _tocTitle(_pkg!.spine[_spine + 1].href) : null,
+      'prevTitle': _pkg != null && _spine > 0 ? _tocTitle(_pkg!.spine[_spine - 1].href) : null,
       'columns': p.columns,
       'maxCols': p.maxColumns,
       'mt': p.marginTop.round(),
@@ -326,6 +331,17 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
       } else if (_spine > 0) {
         _follow = false;
         _loadChapter(_spine - 1, target: {'progression': -1.0});
+      }
+    });
+    // Felt resistance: a tick when the pull becomes long enough to commit, a lighter one on letting go early.
+    c.addJavaScriptHandler(handlerName: 'haptic', callback: (args) {
+      switch (args.isEmpty ? '' : args.first) {
+        case 'armed':
+          HapticFeedback.mediumImpact();
+        case 'disarmed':
+          HapticFeedback.selectionClick();
+        case 'release':
+          HapticFeedback.lightImpact();
       }
     });
     c.addJavaScriptHandler(handlerName: 'toggleUi', callback: (_) {
@@ -597,6 +613,8 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
                   horizontalScrollBarEnabled: false,
                   allowsInlineMediaPlayback: true,
                   isInspectable: kDebugMode,
+                  // Our own rubber-band replaces the stock edge glow.
+                  overScrollMode: OverScrollMode.NEVER,
                   useShouldOverrideUrlLoading: false,
                   mixedContentMode: MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW,
                   minimumFontSize: prefs.minFontSize.round(),

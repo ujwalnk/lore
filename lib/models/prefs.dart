@@ -102,7 +102,7 @@ class Preferences {
 
   const Preferences({
     this.darkMode = 'auto',
-    this.dynamicColor = false,
+    this.dynamicColor = true,
     this.colorThemes = defaultThemes,
     this.lightTheme = 'Day',
     this.darkTheme = 'Night',
@@ -449,7 +449,9 @@ class Preferences {
 
   Map<String, dynamic> toJson() => {
         'darkMode': darkMode,
-        'dynamicColor': dynamicColor,
+        // New key: older builds stored a hard-coded `false` under 'dynamicColor'
+        // (there was no switch), which would otherwise keep dynamic colour off.
+        'dynamicColorV2': dynamicColor,
         'colorThemes': colorThemes.map((e) => e.toJson()).toList(),
         'lightTheme': lightTheme,
         'darkTheme': darkTheme,
@@ -533,7 +535,7 @@ class Preferences {
     final legacyV = (j['marginV'] as num?)?.toDouble();
     return Preferences(
       darkMode: j['darkMode'] ?? d.darkMode,
-      dynamicColor: j['dynamicColor'] ?? d.dynamicColor,
+      dynamicColor: j['dynamicColorV2'] ?? d.dynamicColor,
       colorThemes: _mergeThemes((j['colorThemes'] as List?)
               ?.map((e) => ColorTheme.fromJson((e as Map).cast()))
               .toList()),

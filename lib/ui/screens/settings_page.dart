@@ -101,6 +101,14 @@ class SettingsPage extends ConsumerWidget {
                   ),
                 ]),
               ),
+              SwitchListTile(
+                contentPadding: _tilePad,
+                secondary: const Icon(Icons.wallpaper_rounded),
+                title: const Text('Dynamic colour'),
+                subtitle: const Text('Match the app to your wallpaper (Android 12+)'),
+                value: prefs.dynamicColor,
+                onChanged: (v) => set((x) => x.copyWith(dynamicColor: v)),
+              ),
               ListTile(
                 contentPadding: _tilePad,
                 title: const Text('Light reader theme'),

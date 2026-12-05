@@ -486,6 +486,108 @@ document.addEventListener('touchend', function(e){
   if (Math.abs(dx) > 60 && Math.abs(dy) < Math.abs(dx) * 0.6) { if (dx < 0) ST.next(); else ST.prev(); }
 }, {passive: true});
 
+// ---- scroll mode: pull past the end of a chapter into the next one (and back).
+// The text is dragged with rubber-band resistance, a pill shows what happens
+// on release, and the phone ticks once when the pull is long enough.
+var OV_PULL = 150;          // finger travel (px) needed to commit
+var ov = {dir: 0, base: 0, pull: 0, armed: false, active: false, el: null, moved: false};
+function ovColor(){ try { return getComputedStyle(document.body).color || '#888'; } catch(e) { return '#888'; } }
+function ovEl(){
+  if (ov.el && ov.el.parentNode) return ov.el;
+  var el = document.createElement('div');
+  el.id = 'st-overscroll';
+  el.style.cssText = 'position:fixed;left:0;right:0;z-index:2147483647;display:flex;justify-content:center;pointer-events:none;opacity:0;';
+  var pill = document.createElement('div');
+  pill.style.cssText = 'display:flex;align-items:center;gap:10px;padding:10px 18px;border-radius:999px;font:600 14px/1.2 system-ui,sans-serif;max-width:86%;';
+  var ic = document.createElement('span'); ic.className = 'ic'; ic.style.cssText = 'display:inline-block;font-size:18px;transition:transform .15s;';
+  var tx = document.createElement('span'); tx.className = 'tx'; tx.style.cssText = 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+  pill.appendChild(ic); pill.appendChild(tx); el.appendChild(pill);
+  document.documentElement.appendChild(el);
+  ov.el = el; return el;
+}
+function ovRender(pull, armed, dir){
+  var el = ovEl(), pill = el.firstChild, c = ovColor();
+  var has = dir > 0 ? cfg.hasNext : cfg.hasPrev;
+  var title = dir > 0 ? cfg.nextTitle : cfg.prevTitle;
+  var prog = Math.min(1, pull / OV_PULL);
+  var label;
+  if (!has) label = dir > 0 ? 'End of book' : 'Start of book';
+  else if (armed) label = 'Release for ' + (dir > 0 ? 'next' : 'previous') + ' chapter';
+  else label = (dir > 0 ? 'Next: ' : 'Previous: ') + (title || 'chapter');
+  pill.style.background = armed && has ? c : 'transparent';
+  pill.style.color = armed && has ? (cfg.bg || '#fff') : c;
+  pill.style.boxShadow = armed && has ? 'none' : 'inset 0 0 0 1.5px ' + c;
+  pill.querySelector('.tx').textContent = label;
+  var ic = pill.querySelector('.ic');
+  ic.textContent = has ? '\u2191' : '\u2014';
+  // Arrow points up toward the next chapter (finger moves up), down toward the previous.
+  ic.style.transform = 'rotate(' + ((dir > 0 ? 0 : 180) + (armed ? 180 : 0)) + 'deg)';
+  el.style.opacity = String(Math.max(0.15, prog));
+  if (dir > 0) { el.style.bottom = Math.max(10, rubber(pull) - 54) + 'px'; el.style.top = ''; }
+  else { el.style.top = Math.max(10, rubber(pull) - 54) + 'px'; el.style.bottom = ''; }
+}
+// Diminishing returns: the further you pull, the less the text follows.
+function rubber(pull){ return Math.round(110 * (1 - Math.exp(-pull / 190))); }
+function ovApply(offset, anim){
+  var b = document.body;
+  b.style.transition = anim ? 'transform .28s cubic-bezier(.2,.8,.2,1)' : 'none';
+  b.style.willChange = 'transform';
+  b.style.transform = offset ? 'translateY(' + offset + 'px)' : '';
+}
+function ovReset(){
+  ovApply(0, true);
+  if (ov.el) { ov.el.style.transition = 'opacity .2s'; ov.el.style.opacity = '0'; }
+  ov.dir = 0; ov.pull = 0; ov.armed = false; ov.active = false; ov.moved = false;
+}
+function atBottom(){ return window.scrollY >= scrollMax() - 1; }
+function atTop(){ return window.scrollY <= 0; }
+document.addEventListener('touchstart', function(e){
+  if (!cfg.scroll || e.touches.length !== 1) return;
+  ov.dir = 0; ov.pull = 0; ov.armed = false; ov.active = false; ov.base = e.touches[0].clientY;
+  document.body.style.transition = 'none';
+  if (ov.el) ov.el.style.transition = 'none';
+}, {passive: true});
+document.addEventListener('touchmove', function(e){
+  if (!cfg.scroll || e.touches.length !== 1) return;
+  var s = window.getSelection(); if (s && !s.isCollapsed) return;
+  var y = e.touches[0].clientY;
+  if (!ov.active) {
+    // Overscroll begins the moment a drag pushes against an edge it already sits on.
+    // `base` follows the finger until then, so a drag that scrolled to the edge starts from zero.
+    var dy = y - ov.base;
+    if (atBottom() && dy < -2) { ov.active = true; ov.dir = 1; ov.base = y; }
+    else if (atTop() && dy > 2) { ov.active = true; ov.dir = -1; ov.base = y; }
+    else { ov.base = y; return; }
+  }
+  var raw = ov.dir > 0 ? ov.base - y : y - ov.base;
+  if (raw <= 0) { ovReset(); ov.base = y; return; }
+  if (e.cancelable) e.preventDefault();
+  var has = ov.dir > 0 ? cfg.hasNext : cfg.hasPrev;
+  // No chapter on that side: much heavier resistance, nothing to commit.
+  var pull = has ? raw : raw * 0.35;
+  ov.pull = pull; ov.moved = true;
+  var armed = has && pull >= OV_PULL;
+  if (armed !== ov.armed) { ov.armed = armed; call('haptic', armed ? 'armed' : 'disarmed'); }
+  ovApply(ov.dir > 0 ? -rubber(pull) : rubber(pull), false);
+  ovRender(pull, armed, ov.dir);
+}, {passive: false});
+function ovEnd(){
+  if (!ov.active) return;
+  var go = ov.armed, dir = ov.dir;
+  if (go) {
+    // Slide the page away a touch further, then hand over to the next chapter.
+    ovApply(dir > 0 ? -140 : 140, true);
+    if (ov.el) { ov.el.style.transition = 'opacity .2s'; ov.el.style.opacity = '0'; }
+    ov.active = false;
+    setTimeout(function(){ call('edge', dir > 0 ? 'next' : 'prev'); }, 140);
+  } else {
+    if (ov.moved && ov.pull > 8) call('haptic', 'release');
+    ovReset();
+  }
+}
+document.addEventListener('touchend', ovEnd, {passive: true});
+document.addEventListener('touchcancel', function(){ if (ov.active) ovReset(); }, {passive: true});
+
 document.addEventListener('click', function(e){
   if (lpFired) { lpFired = false; e.preventDefault(); e.stopPropagation(); return; }
   var s = window.getSelection();

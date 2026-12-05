@@ -24,6 +24,7 @@ class ListenPage extends ConsumerStatefulWidget {
 class _ListenPageState extends ConsumerState<ListenPage> {
   String? _error;
   double? _drag;
+  bool _showRemaining = false;
 
   @override
   void initState() {
@@ -50,67 +51,195 @@ class _ListenPageState extends ConsumerState<ListenPage> {
     final st = ref.watch(playerProvider);
     final ctl = ref.read(playerProvider.notifier);
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final skipBack = ref.watch(prefsProvider.select((p) => p.skipBackSeconds));
     final skipForward = ref.watch(prefsProvider.select((p) => p.skipForwardSeconds));
     if (book == null) return const Scaffold(body: Center(child: Text('Book not found')));
     final ready = st.hasMedia && st.book?.uuid == book.uuid;
     final total = ready ? ctl.overallDuration : Duration.zero;
     final pos = ready ? ctl.overallPosition : Duration.zero;
-    final value = _drag ?? (total.inMilliseconds == 0 ? 0.0 : pos.inMilliseconds / total.inMilliseconds);
+    final value = (_drag ?? (total.inMilliseconds == 0 ? 0.0 : pos.inMilliseconds / total.inMilliseconds)).clamp(0.0, 1.0);
+    final shownPos = _drag == null ? pos : Duration(milliseconds: (total.inMilliseconds * _drag!).round());
+    final chapter = ctl.currentChapter?.title ?? st.track?.title ?? '';
+    final width = MediaQuery.of(context).size.width;
+    final coverWidth = (width * .66).clamp(180.0, 340.0);
+    final sleepActive = st.sleepLeft != null || st.sleepEndOfTrack;
 
     return Scaffold(
-      appBar: AppBar(
-        leading: IconButton(icon: const Icon(Icons.keyboard_arrow_down_rounded), onPressed: () => context.pop()),
-        title: Text(book.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-        actions: [
-          FormatSwitchButton(book: book, from: BookFormat.audiobook),
-          const SizedBox(width: 8),
-        ],
+      body: DecoratedBox(
+        // Soft wash of the theme's own (dynamic) colour behind the card, like the reference.
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Color.alphaBlend(scheme.primary.withValues(alpha: .16), scheme.surface),
+              Color.alphaBlend(scheme.tertiary.withValues(alpha: .10), scheme.surface),
+            ],
+          ),
+        ),
+        child: SafeArea(
+          child: _error != null
+              ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!)))
+              : Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: Column(children: [
+                    // ---- top bar: back on the left, format switch on the right
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Row(children: [
+                        IconButton(
+                          tooltip: 'Back',
+                          icon: const Icon(Icons.arrow_back_rounded),
+                          onPressed: () => context.pop(),
+                        ),
+                        const Spacer(),
+                        FormatSwitchButton(book: book, from: BookFormat.audiobook),
+                      ]),
+                    ),
+                    // ---- cover + titles
+                    Expanded(
+                      child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                        Flexible(
+                          child: Center(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(20),
+                                boxShadow: [
+                                  BoxShadow(color: scheme.shadow.withValues(alpha: .22), blurRadius: 32, offset: const Offset(0, 14)),
+                                ],
+                              ),
+                              child: BookCover(book: book, audio: true, width: coverWidth, radius: BorderRadius.circular(20)),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 24),
+                        Text(
+                          book.title,
+                          textAlign: TextAlign.center,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          book.authorLabel,
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleMedium?.copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                        if (chapter.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            chapter,
+                            textAlign: TextAlign.center,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodyMedium?.copyWith(color: scheme.primary),
+                          ),
+                        ],
+                      ]),
+                    ),
+                    // ---- seek bar: elapsed left, total (tap for remaining) right
+                    SliderTheme(
+                      data: SliderTheme.of(context).copyWith(
+                        trackHeight: 4,
+                        trackShape: const RoundedRectSliderTrackShape(),
+                        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6, elevation: 0, pressedElevation: 0),
+                        overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
+                        activeTrackColor: scheme.primary,
+                        inactiveTrackColor: scheme.primary.withValues(alpha: .14),
+                        thumbColor: scheme.primary,
+                      ),
+                      child: Slider(
+                        value: value,
+                        onChanged: ready ? (v) => setState(() => _drag = v) : null,
+                        onChangeEnd: (v) async {
+                          await ctl.seekOverall(Duration(milliseconds: (total.inMilliseconds * v).round()));
+                          if (mounted) setState(() => _drag = null);
+                        },
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                        Text(fmtDuration(shownPos), style: theme.textTheme.labelLarge?.copyWith(color: scheme.onSurfaceVariant)),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () => setState(() => _showRemaining = !_showRemaining),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                            child: Text(
+                              _showRemaining ? '-${fmtDuration(total - shownPos)}' : fmtDuration(total),
+                              style: theme.textTheme.labelLarge?.copyWith(color: scheme.onSurfaceVariant),
+                            ),
+                          ),
+                        ),
+                      ]),
+                    ),
+                    const SizedBox(height: 12),
+                    // ---- transport: chapter back, rewind, PLAY, forward, chapter next
+                    Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                      IconButton(iconSize: 30, tooltip: 'Previous chapter', icon: const Icon(Icons.skip_previous_rounded), onPressed: ready ? ctl.previousChapter : null),
+                      SkipButton(forward: false, seconds: skipBack, size: 34, onPressed: ready ? ctl.skipBack : null),
+                      SizedBox(
+                        width: 76,
+                        height: 76,
+                        child: st.loading
+                            ? const Padding(padding: EdgeInsets.all(22), child: CircularProgressIndicator())
+                            : IconButton.filled(
+                                iconSize: 40,
+                                tooltip: st.playing ? 'Pause' : 'Play',
+                                icon: Icon(st.playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
+                                onPressed: ready ? ctl.toggle : null,
+                              ),
+                      ),
+                      SkipButton(forward: true, seconds: skipForward, size: 34, onPressed: ready ? ctl.skipForward : null),
+                      IconButton(iconSize: 30, tooltip: 'Next chapter', icon: const Icon(Icons.skip_next_rounded), onPressed: ready ? ctl.nextChapter : null),
+                    ]),
+                    const SizedBox(height: 16),
+                    // ---- bottom row: speed (left) ... bookmark (right)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Row(children: [
+                        TextButton(
+                          onPressed: () => _speedSheet(context),
+                          style: TextButton.styleFrom(foregroundColor: scheme.onSurfaceVariant),
+                          child: Text('${_fmtSpeed(st.speed)}x', style: theme.textTheme.titleSmall),
+                        ),
+                        const Spacer(),
+                        IconButton(
+                          tooltip: st.sleepLeft != null ? 'Sleep in ${fmtDuration(st.sleepLeft!)}' : st.sleepEndOfTrack ? 'Sleep at end of track' : 'Sleep timer',
+                          icon: Icon(sleepActive ? Icons.bedtime_rounded : Icons.bedtime_outlined),
+                          color: sleepActive ? scheme.primary : scheme.onSurfaceVariant,
+                          onPressed: () => _sleepSheet(context),
+                        ),
+                        IconButton(
+                          tooltip: 'Chapters & bookmarks',
+                          icon: const Icon(Icons.list_rounded),
+                          color: scheme.onSurfaceVariant,
+                          onPressed: ready ? () => _navSheet(context, book) : null,
+                        ),
+                        IconButton(
+                          tooltip: 'Add bookmark',
+                          icon: const Icon(Icons.bookmark_rounded),
+                          color: scheme.primary,
+                          onPressed: ready ? () => _addBookmark(context) : null,
+                        ),
+                      ]),
+                    ),
+                  ]),
+                ),
+        ),
       ),
-      body: _error != null
-          ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(_error!)))
-          : ListView(padding: const EdgeInsets.all(24), children: [
-              Center(child: BookCover(book: book, audio: true, width: MediaQuery.of(context).size.width * .7)),
-              const SizedBox(height: 24),
-              Text(ctl.currentChapter?.title ?? st.track?.title ?? '', textAlign: TextAlign.center, style: theme.textTheme.titleLarge),
-              Text(book.authorLabel, textAlign: TextAlign.center),
-              const SizedBox(height: 16),
-              Slider(
-                value: value.clamp(0.0, 1.0),
-                onChanged: ready ? (v) => setState(() => _drag = v) : null,
-                onChangeEnd: (v) async {
-                  await ctl.seekOverall(Duration(milliseconds: (total.inMilliseconds * v).round()));
-                  setState(() => _drag = null);
-                },
-              ),
-              Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(fmtDuration(pos)), Text('-${fmtDuration(total - pos)}')]),
-              const SizedBox(height: 8),
-              Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-                IconButton(iconSize: 32, tooltip: 'Previous chapter', icon: const Icon(Icons.skip_previous_rounded), onPressed: ready ? ctl.previousChapter : null),
-                SkipButton(forward: false, seconds: skipBack, size: 36, onPressed: ready ? ctl.skipBack : null),
-                st.loading
-                    ? const SizedBox(width: 64, height: 64, child: Padding(padding: EdgeInsets.all(16), child: CircularProgressIndicator()))
-                    : IconButton(iconSize: 64, icon: Icon(st.playing ? Icons.pause_circle_filled_rounded : Icons.play_circle_filled_rounded), onPressed: ready ? ctl.toggle : null),
-                SkipButton(forward: true, seconds: skipForward, size: 36, onPressed: ready ? ctl.skipForward : null),
-                IconButton(iconSize: 32, tooltip: 'Next chapter', icon: const Icon(Icons.skip_next_rounded), onPressed: ready ? ctl.nextChapter : null),
-              ]),
-              const SizedBox(height: 16),
-              Wrap(alignment: WrapAlignment.spaceEvenly, children: [
-                TextButton.icon(icon: const Icon(Icons.speed_rounded), label: Text('${st.speed}x'), onPressed: () => _speedSheet(context)),
-                TextButton.icon(
-                  icon: const Icon(Icons.bedtime_rounded),
-                  label: Text(st.sleepLeft != null ? fmtDuration(st.sleepLeft!) : st.sleepEndOfTrack ? 'End of track' : 'Sleep'),
-                  onPressed: () => _sleepSheet(context),
-                ),
-                TextButton.icon(
-                  icon: const Icon(Icons.bookmark_add_outlined),
-                  label: const Text('Bookmark'),
-                  onPressed: ready ? () => _addBookmark(context) : null,
-                ),
-                TextButton.icon(icon: const Icon(Icons.list_rounded), label: const Text('Chapters'), onPressed: ready ? () => _navSheet(context, book) : null),
-              ]),
-            ]),
     );
+  }
+
+  /// 1.5 -> "1.5", 1.0 -> "1", 1.25 -> "1.25".
+  String _fmtSpeed(double v) {
+    final t = v.toStringAsFixed(2);
+    return t.replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
   }
 
   void _speedSheet(BuildContext context) {
