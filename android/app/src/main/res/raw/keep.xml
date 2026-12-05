@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- audio_service looks the notification icons up by name at runtime, so the
+     release build's resource shrinker cannot see that they are used and would
+     strip them (no valid small icon = no media notification at all). -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/*" />

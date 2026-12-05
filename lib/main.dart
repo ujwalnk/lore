@@ -3,10 +3,12 @@ import 'dart:ui' show PlatformDispatcher;
 
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/foundation.dart';
+import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:just_audio_background/just_audio_background.dart';
+import 'package:just_audio/just_audio.dart';
 
+import 'audio/audio_handler.dart';
 import 'data/db.dart';
 import 'core/theme.dart';
 import 'providers/providers.dart';
@@ -28,17 +30,28 @@ Future<void> main() async {
 
   final db = await AppDb.open();
   final prefs = await db.loadPrefs();
-  await JustAudioBackground.init(
-    androidNotificationChannelId: 'app.storyteller.audio',
-    androidNotificationChannelName: 'Storyteller playback',
-    androidNotificationOngoing: true,
-    // Used by headset / Bluetooth fast-forward and rewind keys; read once at
-    // start-up, so a change in Settings applies to those keys after a restart.
-    fastForwardInterval: Duration(seconds: prefs.skipForwardSeconds),
-    rewindInterval: Duration(seconds: prefs.skipBackSeconds),
+  // The media session / notification. Headset and Bluetooth next / previous
+  // are skip forward / back (see LoreAudioHandler); the lengths come live from
+  // Settings once PlayerController is up, the prefs values only cover a
+  // headless start.
+  final audioHandler = await AudioService.init(
+    builder: () => LoreAudioHandler(
+      AudioPlayer(),
+      fallbackForward: prefs.skipForwardSeconds,
+      fallbackBack: prefs.skipBackSeconds,
+    ),
+    config: AudioServiceConfig(
+      androidNotificationChannelId: 'app.storyteller.audio',
+      androidNotificationChannelName: 'Storyteller playback',
+      // res/drawable/ic_stat_lore.xml (kept from shrinking by res/raw/keep.xml).
+      androidNotificationIcon: 'drawable/ic_stat_lore',
+      androidNotificationOngoing: true,
+      androidStopForegroundOnPause: true,
+    ),
   );
   final container = ProviderContainer(overrides: [
     dbProvider.overrideWithValue(db),
+    audioHandlerProvider.overrideWithValue(audioHandler),
     initialPrefsProvider.overrideWithValue(prefs),
   ]);
   runApp(UncontrolledProviderScope(container: container, child: const StorytellerApp()));

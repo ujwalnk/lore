@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import 'audio/player_controller.dart';
 import 'models/book.dart';
@@ -23,14 +25,39 @@ Future<T?> _waitFor<T>(T? Function() test, {Duration timeout = const Duration(se
   }
 }
 
+/// Android 13+ keeps every notification, the media one included, switched off
+/// until the app asks. Asks once the UI is showing (a headless start for a
+/// headphone button has no activity to show the dialog on, so it is skipped).
+/// No-op on older Android.
+Future<void> _askNotificationPermission() async {
+  if (!Platform.isAndroid) return;
+  try {
+    final visible = await _waitFor(
+        () => WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed ? true : null,
+        timeout: const Duration(seconds: 15));
+    if (visible == null) return;
+    final status = await Permission.notification.status;
+    if (status.isDenied) {
+      final r = await Permission.notification.request();
+      log.i('Notification permission: $r');
+    } else if (status.isPermanentlyDenied) {
+      log.w('Notifications are blocked for Lore, so the media notification cannot show. Enable them in Android settings.');
+    }
+  } catch (e) {
+    log.w('notification permission check failed: $e');
+  }
+}
+
 /// Runs once per process, straight from main() (no widget needed, so it also
 /// works when Android starts the app headless for a headphone button):
-///  1. "Open last book" setting: push the last book's screen.
-///  2. Load the last audiobook into the player, paused, so the headphone /
+///  1. Ask for the notification permission (Android 13+), once the UI shows.
+///  2. "Open last book" setting: push the last book's screen.
+///  3. Load the last audiobook into the player, paused, so the headphone /
 ///     Bluetooth play button has something to play.
 Future<void> runStartupTasks(ProviderContainer c) async {
   if (_ran) return;
   _ran = true;
+  unawaited(_askNotificationPermission());
   try {
     final prefs = c.read(prefsProvider);
     final store = c.read(lastBookProvider);

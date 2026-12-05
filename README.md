@@ -14,7 +14,7 @@ positions and statuses carry over.
 | expo-secure-store                            | `flutter_secure_storage`                             |
 | expo-auth-session / web browser login        | `flutter_web_auth_2` (`storyteller://` callback)     |
 | expo-camera QR device login                  | `mobile_scanner`                                     |
-| react-native-track-player / Readium audio    | `just_audio` + `just_audio_background`               |
+| react-native-track-player / Readium audio    | `just_audio` + `audio_service`               |
 | Readium navigator (EPUB, media overlays)     | `flutter_inappwebview` + local loopback server + SMIL parser (`archive`, `xml`) |
 | expo-file-system downloads                   | `dio` download + `archive` extraction                |
 | expo-keep-awake                              | `wakelock_plus`                                      |
@@ -46,7 +46,7 @@ flutter run
 ```
 
 Notes
-* `just_audio_background` allows a single `AudioPlayer`; the app shares one for audiobook and readaloud.
+* The app shares a single `AudioPlayer` (owned by `LoreAudioHandler`) for audiobook and readaloud.
 * The default reader font is **Literata** (bundled); Bookerly and OpenDyslexic are still selectable.
 * App chrome uses Material 3 with dynamic colour (wallpaper palette on Android 12+, brand seed otherwise);
   light / dark / auto is in Settings. Reader themes (Day / Sepia / Night / custom) apply only inside the reader.

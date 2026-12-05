@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
-import 'package:just_audio_background/just_audio_background.dart';
+import 'package:audio_service/audio_service.dart' show MediaItem;
 import 'package:path/path.dart' as p;
 
 import '../data/download_service.dart';
@@ -15,6 +15,7 @@ import '../models/locator.dart';
 import '../providers/last_opened.dart';
 import '../providers/providers.dart';
 import '../ui/widgets/book_cover.dart';
+import 'audio_handler.dart';
 
 class Track {
   final String href; // root-relative path inside the extracted archive
@@ -123,7 +124,10 @@ class PlayerState {
 }
 
 class PlayerController extends Notifier<PlayerState> {
-  final AudioPlayer player = AudioPlayer();
+  late LoreAudioHandler _handler;
+
+  /// The one shared player; owned by the audio handler (media session).
+  AudioPlayer get player => _handler.player;
   final _subs = <StreamSubscription>[];
   Map<String, List<MediaClip>> _clipsByAudio = {};
   List<Duration> _offsets = [];
@@ -133,6 +137,13 @@ class PlayerController extends Notifier<PlayerState> {
 
   @override
   PlayerState build() {
+    _handler = ref.read(audioHandlerProvider);
+    // Headset / Bluetooth / notification buttons go through these, so they get
+    // the auto-rewind, the track-boundary handling and the Settings lengths.
+    _handler
+      ..onPlay = play
+      ..onSkipForward = skipForward
+      ..onSkipBack = skipBack;
     _subs.add(player.playerStateStream.listen((s) {
       final wasPlaying = state.playing;
       state = state.copyWith(playing: s.playing, loading: s.processingState == ProcessingState.loading || s.processingState == ProcessingState.buffering);
@@ -167,7 +178,10 @@ class PlayerController extends Notifier<PlayerState> {
       }
       _sleepTimer?.cancel();
       _saveTimer?.cancel();
-      player.dispose();
+      _handler
+        ..onPlay = null
+        ..onSkipForward = null
+        ..onSkipBack = null;
     });
     return const PlayerState();
   }
@@ -180,7 +194,7 @@ class PlayerController extends Notifier<PlayerState> {
       final l = (jsonDecode(cached) as List).cast<num>();
       if (l.length == paths.length) return l.map((e) => Duration(milliseconds: e.toInt())).toList();
     }
-    // just_audio_background only allows a single AudioPlayer, so probe with it.
+    // The app has a single shared AudioPlayer, so probe with it.
     final out = <Duration>[];
     for (var i = 0; i < paths.length; i++) {
       final d = await player.setAudioSource(AudioSource.file(paths[i],
