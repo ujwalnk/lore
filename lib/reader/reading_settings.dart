@@ -73,7 +73,7 @@ class _ReadingSettingsSheetState extends ConsumerState<ReadingSettingsSheet> {
 
   Future<void> _pickBackground() async {
     final r = await FilePicker.pickFiles(type: FileType.image);
-    final src = (r == null || r.isEmpty) ? null : r.first.path;
+    final src = (r.isEmpty) ? null : r.first.path;
     if (src == null) return;
     final base = await getApplicationSupportDirectory();
     final dir = Directory(pth.join(base.path, 'backgrounds'));

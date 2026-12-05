@@ -563,7 +563,7 @@ const systemFontChoices = [
 ];
 
 String _css(Color c, [double? alpha]) =>
-    'rgba(${c.red},${c.green},${c.blue},${alpha ?? c.opacity})';
+    'rgba(${c.red},${c.green},${c.blue},${alpha ?? c.a})';
 
 String _q(String family) =>
     '"${family.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"';

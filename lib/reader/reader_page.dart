@@ -14,7 +14,6 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../audio/player_controller.dart';
-import '../core/constants.dart';
 import '../core/theme.dart';
 import '../data/download_service.dart';
 import '../data/epub_package.dart';
@@ -643,7 +642,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
   /// Chapter title above and progress below the text, in the page margins.
   /// Drawn by the app, so it never moves the text or affects pagination.
   Widget _headerFooter(Preferences p, Color fg, double total) {
-    final color = p.hfColor.isNotEmpty ? parseHex(p.hfColor, fallback: fg) : fg.withOpacity(.6);
+    final color = p.hfColor.isNotEmpty ? parseHex(p.hfColor, fallback: fg) : fg.withValues(alpha: .6);
     final style = TextStyle(color: color, fontSize: p.hfFontSize);
     final title = _pkg == null ? '' : (_tocTitle(_pkg!.spine[_spine].href) ?? '');
     var progress = '${(total * 100).round()}%';
@@ -673,7 +672,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
     return Positioned(
       top: 0, left: 0, right: 0,
       child: Material(
-        color: bg.withOpacity(.96),
+        color: bg.withValues(alpha: .96),
         elevation: 2,
         child: SafeArea(
           bottom: false,
@@ -705,7 +704,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
     return Positioned(
       bottom: 0, left: 0, right: 0,
       child: Material(
-        color: bg.withOpacity(.96),
+        color: bg.withValues(alpha: .96),
         elevation: 2,
         child: SafeArea(
           top: false,

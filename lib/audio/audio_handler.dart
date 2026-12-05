@@ -23,7 +23,7 @@ class LoreAudioHandler extends BaseAudioHandler with SeekHandler {
       player.playingStream.listen((_) => _broadcast()),
       player.speedStream.listen((_) => _broadcast()),
       player.sequenceStateStream.listen((s) {
-        final tag = s.currentSource?.tag;
+        final tag = s?.currentSource?.tag;
         // Duration probing loads throw-away sources tagged `probe:`; they must
         // never reach the notification.
         final item = tag is MediaItem && !tag.id.startsWith('probe:') ? tag : null;

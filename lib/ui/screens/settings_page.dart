@@ -423,7 +423,7 @@ class CustomFontsPage extends ConsumerWidget {
           icon: const Icon(Icons.add_rounded),
           onPressed: () async {
             final r = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['ttf', 'otf']);
-            final path = (r == null || r.isEmpty) ? null : r.first.path;
+            final path = (r.isEmpty) ? null : r.first.path;
             if (path == null) return;
             final dir = await ensureFontsDir();
             final filename = p.basename(path);

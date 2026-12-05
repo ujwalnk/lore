@@ -95,7 +95,7 @@ class _Header extends ConsumerWidget {
           ),
         );
 
-    final pct = progress == null ? null : progress!.clamp(0.0, 1.0).toDouble();
+    final pct = progress?.clamp(0.0, 1.0).toDouble();
 
     return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
       _Covers(book: book),
