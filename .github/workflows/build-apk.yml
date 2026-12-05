@@ -3,8 +3,8 @@ name: Build Android APK
 on:
   workflow_dispatch:
   push:
-    tags:
-      - "v*"
+    branches:
+      - "**"
 
 permissions:
   contents: write
@@ -72,7 +72,7 @@ jobs:
         run: |
           for v in SIGNING_KEY KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
             if [ -z "${!v}" ]; then
-              echo "Missing secret for $v (check SIGNING_KEY, KEY_STORE_PASSWORD, ALIAS, KEY_PASSWORD)" >&2
+              echo "Missing secret for $v (check SIGNING_KEY, KEYSTORE_PASSWORD, ALIAS, KEY_PASSWORD)" >&2
               exit 1
             fi
           done
@@ -139,10 +139,13 @@ jobs:
             dist/Lore-${{ steps.version.outputs.version }}-arm64.apk
           if-no-files-found: error
 
-      - name: Attach APKs to GitHub release (tag pushes only)
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ steps.version.outputs.version }}-build.${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: Lore ${{ steps.version.outputs.version }} (build ${{ github.run_number }})
+          prerelease: true
           files: |
             dist/Lore-${{ steps.version.outputs.version }}-universal.apk
             dist/Lore-${{ steps.version.outputs.version }}-arm64.apk
