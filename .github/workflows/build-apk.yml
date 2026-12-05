@@ -12,6 +12,11 @@ permissions:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    env:
+      SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
 
@@ -61,6 +66,43 @@ jobs:
                 sed -i "s/proguard-android\.txt/proguard-android-optimize.txt/g" "$f"
               done
 
+      # Decode the keystore and patch app/build.gradle.kts on the runner so the
+      # release build is signed with it instead of the debug key. Repo untouched.
+      - name: Set up release signing
+        run: |
+          for v in SIGNING_KEY KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!v}" ]; then
+              echo "Missing secret for $v (check SIGNING_KEY, KEY_STORE_PASSWORD, ALIAS, KEY_PASSWORD)" >&2
+              exit 1
+            fi
+          done
+          echo "$SIGNING_KEY" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path("android/app/build.gradle.kts")
+          s = p.read_text()
+
+          signing = '''    signingConfigs {
+              create("release") {
+                  storeFile = file(System.getenv("KEYSTORE_PATH"))
+                  storePassword = System.getenv("KEYSTORE_PASSWORD")
+                  keyAlias = System.getenv("KEY_ALIAS")
+                  keyPassword = System.getenv("KEY_PASSWORD")
+              }
+          }
+
+          '''
+          if 'signingConfigs {' not in s:
+              s = s.replace("    buildTypes {", signing + "    buildTypes {", 1)
+
+          s = s.replace('signingConfigs.getByName("debug")', 'signingConfigs.getByName("release")')
+          p.write_text(s)
+          PY
+
+          grep -n 'signingConfig' android/app/build.gradle.kts
+
       - name: Generate launcher icons
         run: dart run flutter_launcher_icons
 
@@ -79,6 +121,14 @@ jobs:
         run: |
           cp build/app/outputs/flutter-apk/app-release.apk "dist/Lore-${{ steps.version.outputs.version }}-arm64.apk"
           ls -lh dist
+
+      - name: Verify APK signatures
+        run: |
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
+          for f in dist/*.apk; do
+            echo "== $f"
+            "$APKSIGNER" verify --print-certs "$f"
+          done
 
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
