@@ -34,6 +34,7 @@ README setup mentions `flutter create --platforms=android,ios --org app.storytel
 | `models/` | `book.dart` (Book, `BookFormat {readaloud, ebook, audiobook}`), `locator.dart` (Readium-compatible `BookLocator`, keeps raw JSON), `prefs.dart` (`Preferences`, `ColorTheme`; ~600 lines). |
 | `providers/providers.dart` | Global `log` (500-line in-memory buffer shown in Settings > Logs), `prefsProvider`, `serversProvider`, `libraryProvider`, `statusesProvider`, `positionServiceProvider`, `downloadsProvider`, shelf selectors. |
 | `audio/player_controller.dart` | `PlayerController` (`playerProvider`) around a single `just_audio` player, shared by audiobook and readaloud. |
+| `startup.dart`, `providers/last_opened.dart` | Run once from `main()` (no widget needed): "Open last book" setting (pushes the last book's screen, format chosen by `resolveLastFormat`) and a paused preload of the last audiobook so the headphone play button works. `lastOpened` / `lastPlayed` live in the `kv` table. |
 | `reader/` | `reader_page.dart` (flutter_inappwebview host), `reader_js.dart` (injected JS/CSS, fonts), `reading_settings.dart`, `navigation_sheet.dart` (TOC / bookmarks / highlights). |
 | `ui/screens`, `ui/widgets` | Home, Book, Listen, Server (login), list/search, Settings pages; shelf, cover, mini-player, speed control, format switch. |
 
@@ -45,6 +46,7 @@ README setup mentions `flutter create --platforms=android,ios --org app.storytel
 - **Downloads**: state `NONE | DOWNLOADING | PAUSED | EXTRACTING | DOWNLOADED | ERROR`. Partial zip is kept on drop/pause and continued via `Range`; an HTTP error discards it; extraction or disk errors restart. Progress falls back to bytes received when the server gives no size.
 - **Reader**: EPUB extracted to disk, served by `LocalServer`, rendered in an InAppWebView with injected JS. Paginated or scroll, 1/2 columns, themes (Day/Sepia/Night/custom), fonts (default Literata; Bookerly, OpenDyslexic, custom). Chapter title and progress are drawn by Flutter in the margins so they never affect pagination. Readaloud highlights follow SMIL clips; audio is prepared in the background and the reader works without it.
 - **Audio**: `just_audio_background` allows only one `AudioPlayer`, so everything shares it. Switching audiobook to ebook saves the audio position first so the reader opens at the matching place; coming from audiobook carries only overall progress.
+- **Skip buttons / headphones**: skip lengths are `skipBackSeconds` / `skipForwardSeconds` prefs (`PlayerController.skipBack/skipForward`, `SkipButton`). Hardware FF/rewind keys use `JustAudioBackground.init` intervals, read once at start. `just_audio_background` hides its handler, so a media-button play with nothing loaded is a silent no-op: that is why the last audiobook is preloaded at start.
 - **Theming**: app chrome is Material 3 (dynamic colour on Android 12+, brand seed otherwise) and is independent of reader themes.
 
 ## Gotchas and conventions

@@ -12,6 +12,8 @@ import '../../models/prefs.dart';
 import '../../providers/providers.dart';
 import '../../models/book.dart';
 import '../widgets/speed_control.dart';
+import '../widgets/skip_button.dart';
+import '../../providers/last_opened.dart';
 import '../../reader/reader_page.dart' show ensureFontsDir;
 
 const _tilePad = EdgeInsets.symmetric(horizontal: 20);
@@ -145,6 +147,16 @@ class SettingsPage extends ConsumerWidget {
                 title: const Text('Readaloud speed'),
                 subtitle: SpeedControl(value: prefs.readaloudSpeed, onChanged: (v) => applySpeed(ref, BookFormat.readaloud, v)),
               ),
+              ListTile(
+                contentPadding: _tilePad,
+                title: const Text('Rewind button'),
+                subtitle: _SecondsControl(value: prefs.skipBackSeconds, onChanged: (v) => set((x) => x.copyWith(skipBackSeconds: v))),
+              ),
+              ListTile(
+                contentPadding: _tilePad,
+                title: const Text('Forward button'),
+                subtitle: _SecondsControl(value: prefs.skipForwardSeconds, onChanged: (v) => set((x) => x.copyWith(skipForwardSeconds: v))),
+              ),
               SwitchListTile(
                 contentPadding: _tilePad,
                 title: const Text('Automatic rewind'),
@@ -167,6 +179,30 @@ class SettingsPage extends ConsumerWidget {
               ],
             ]),
 
+            // ----------------------------------------------------------- startup
+            _SettingsCard(icon: Icons.history_rounded, title: 'Startup', children: [
+              SwitchListTile(
+                contentPadding: _tilePad,
+                title: const Text('Open last book'),
+                subtitle: const Text('Skip the library and go straight back to your book'),
+                value: prefs.openLastBook,
+                onChanged: (v) => set((x) => x.copyWith(openLastBook: v)),
+              ),
+              if (prefs.openLastBook)
+                for (final o in const [
+                  (kLastModeEbook, 'Open the last book as ebook'),
+                  (kLastModeAudiobook, 'Open the last book as audiobook'),
+                  (kLastModeLast, 'Open the last book in the last opened format'),
+                ])
+                  ListTile(
+                    contentPadding: const EdgeInsets.only(left: 36, right: 20),
+                    selected: prefs.openLastBookMode == o.$1,
+                    leading: Icon(prefs.openLastBookMode == o.$1 ? Icons.radio_button_checked_rounded : Icons.radio_button_unchecked_rounded),
+                    title: Text(o.$2),
+                    onTap: () => set((x) => x.copyWith(openLastBookMode: o.$1)),
+                  ),
+            ]),
+
             // ----------------------------------------------------------- support
             _SettingsCard(icon: Icons.help_outline_rounded, title: 'Support', children: [
               ListTile(
@@ -187,6 +223,33 @@ class SettingsPage extends ConsumerWidget {
         ),
       ]),
     );
+  }
+}
+
+/// Seconds slider (1 s steps) with fine -/+ buttons, for the skip buttons.
+class _SecondsControl extends StatelessWidget {
+  final int value;
+  final ValueChanged<int> onChanged;
+  const _SecondsControl({required this.value, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    final v = value.clamp(kMinSkipSeconds, kMaxSkipSeconds).toInt();
+    return Row(children: [
+      IconButton(icon: const Icon(Icons.remove_rounded), tooltip: '-1 s', onPressed: v <= kMinSkipSeconds ? null : () => onChanged(v - 1)),
+      Expanded(
+        child: Slider(
+          min: kMinSkipSeconds.toDouble(),
+          max: kMaxSkipSeconds.toDouble(),
+          divisions: kMaxSkipSeconds - kMinSkipSeconds,
+          value: v.toDouble(),
+          label: '$v s',
+          onChanged: (x) => onChanged(x.round()),
+        ),
+      ),
+      IconButton(icon: const Icon(Icons.add_rounded), tooltip: '+1 s', onPressed: v >= kMaxSkipSeconds ? null : () => onChanged(v + 1)),
+      SizedBox(width: 48, child: Text('$v s', textAlign: TextAlign.end)),
+    ]);
   }
 }
 

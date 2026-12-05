@@ -12,6 +12,7 @@ import '../data/download_service.dart';
 import '../data/epub_package.dart';
 import '../models/book.dart';
 import '../models/locator.dart';
+import '../providers/last_opened.dart';
 import '../providers/providers.dart';
 import '../ui/widgets/book_cover.dart';
 
@@ -147,8 +148,18 @@ class PlayerController extends Notifier<PlayerState> {
 
   bool isLoaded(Book b, BookFormat f) => state.book?.uuid == b.uuid && state.format == f && state.hasMedia;
 
+  Future<void> _openChain = Future.value();
+
   /// Load an audiobook (format audiobook) or the audio half of a readaloud.
-  Future<void> open(Book book, BookFormat format, {BookLocator? start, bool autoplay = false}) async {
+  /// Calls are queued so a startup preload can never interleave with a
+  /// screen opening the same single player.
+  Future<void> open(Book book, BookFormat format, {BookLocator? start, bool autoplay = false}) {
+    final run = _openChain.then((_) => _open(book, format, start: start, autoplay: autoplay));
+    _openChain = run.catchError((_) {});
+    return run;
+  }
+
+  Future<void> _open(Book book, BookFormat format, {BookLocator? start, bool autoplay = false}) async {
     if (isLoaded(book, format)) {
       if (autoplay) player.play();
       return;
@@ -223,6 +234,7 @@ class PlayerController extends Notifier<PlayerState> {
     await player.setAudioSource(ConcatenatingAudioSource(children: sources), initialIndex: idx, initialPosition: pos);
     await player.setSpeed(state.speed);
     state = state.copyWith(loading: false);
+    if (format == BookFormat.audiobook) ref.read(lastBookProvider).recordPlayed(book.uuid, format);
     if (autoplay) player.play();
   }
 
@@ -320,6 +332,10 @@ class PlayerController extends Notifier<PlayerState> {
       await player.seek(target);
     }
   }
+
+  /// Skip buttons: the lengths come from Settings > Playback.
+  Future<void> skipBack() => skip(-ref.read(prefsProvider).skipBackSeconds.toDouble());
+  Future<void> skipForward() => skip(ref.read(prefsProvider).skipForwardSeconds.toDouble());
 
   Future<void> seekToTrack(int i, [Duration pos = Duration.zero]) => player.seek(pos, index: i);
 

@@ -9,6 +9,8 @@ import '../widgets/book_cover.dart';
 import '../widgets/format_switch.dart';
 import '../widgets/speed_control.dart';
 import '../widgets/mini_player.dart';
+import '../widgets/skip_button.dart';
+import '../../providers/last_opened.dart';
 
 class ListenPage extends ConsumerStatefulWidget {
   final String uuid;
@@ -25,6 +27,7 @@ class _ListenPageState extends ConsumerState<ListenPage> {
   @override
   void initState() {
     super.initState();
+    ref.read(lastBookProvider).recordOpened(widget.uuid, BookFormat.audiobook);
     WidgetsBinding.instance.addPostFrameCallback((_) => _open());
   }
 
@@ -46,6 +49,8 @@ class _ListenPageState extends ConsumerState<ListenPage> {
     final st = ref.watch(playerProvider);
     final ctl = ref.read(playerProvider.notifier);
     final theme = Theme.of(context);
+    final skipBack = ref.watch(prefsProvider.select((p) => p.skipBackSeconds));
+    final skipForward = ref.watch(prefsProvider.select((p) => p.skipForwardSeconds));
     if (book == null) return const Scaffold(body: Center(child: Text('Book not found')));
     final ready = st.hasMedia && st.book?.uuid == book.uuid;
     final total = ready ? ctl.overallDuration : Duration.zero;
@@ -81,11 +86,11 @@ class _ListenPageState extends ConsumerState<ListenPage> {
               const SizedBox(height: 8),
               Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
                 IconButton(iconSize: 32, icon: const Icon(Icons.skip_previous_rounded), onPressed: ready ? () => ctl.seekToTrack((st.trackIndex - 1).clamp(0, st.tracks.length - 1)) : null),
-                IconButton(iconSize: 36, icon: const Icon(Icons.replay_10_rounded), onPressed: ready ? () => ctl.skip(-15) : null),
+                SkipButton(forward: false, seconds: skipBack, size: 36, onPressed: ready ? ctl.skipBack : null),
                 st.loading
                     ? const SizedBox(width: 64, height: 64, child: Padding(padding: EdgeInsets.all(16), child: CircularProgressIndicator()))
                     : IconButton(iconSize: 64, icon: Icon(st.playing ? Icons.pause_circle_filled_rounded : Icons.play_circle_filled_rounded), onPressed: ready ? ctl.toggle : null),
-                IconButton(iconSize: 36, icon: const Icon(Icons.forward_10_rounded), onPressed: ready ? () => ctl.skip(15) : null),
+                SkipButton(forward: true, seconds: skipForward, size: 36, onPressed: ready ? ctl.skipForward : null),
                 IconButton(iconSize: 32, icon: const Icon(Icons.skip_next_rounded), onPressed: ready ? () => ctl.seekToTrack((st.trackIndex + 1).clamp(0, st.tracks.length - 1)) : null),
               ]),
               const SizedBox(height: 16),

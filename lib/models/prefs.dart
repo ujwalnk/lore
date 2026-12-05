@@ -95,6 +95,10 @@ class Preferences {
   final int rewindAfterBreak;
   final double audioSpeed;
   final double readaloudSpeed;
+  final int skipBackSeconds;
+  final int skipForwardSeconds;
+  final bool openLastBook;
+  final String openLastBookMode; // 'ebook' | 'audiobook' | 'last'
 
   const Preferences({
     this.darkMode = 'auto',
@@ -168,6 +172,10 @@ class Preferences {
     this.rewindAfterBreak = 10,
     this.audioSpeed = 1.0,
     this.readaloudSpeed = 1.0,
+    this.skipBackSeconds = 15,
+    this.skipForwardSeconds = 15,
+    this.openLastBook = false,
+    this.openLastBookMode = 'last',
   });
 
   static const defaultThemes = [
@@ -356,6 +364,10 @@ class Preferences {
     int? rewindAfterBreak,
     double? audioSpeed,
     double? readaloudSpeed,
+    int? skipBackSeconds,
+    int? skipForwardSeconds,
+    bool? openLastBook,
+    String? openLastBookMode,
   }) =>
       Preferences(
         darkMode: darkMode ?? this.darkMode,
@@ -429,6 +441,10 @@ class Preferences {
         rewindAfterBreak: rewindAfterBreak ?? this.rewindAfterBreak,
         audioSpeed: audioSpeed ?? this.audioSpeed,
         readaloudSpeed: readaloudSpeed ?? this.readaloudSpeed,
+        skipBackSeconds: skipBackSeconds ?? this.skipBackSeconds,
+        skipForwardSeconds: skipForwardSeconds ?? this.skipForwardSeconds,
+        openLastBook: openLastBook ?? this.openLastBook,
+        openLastBookMode: openLastBookMode ?? this.openLastBookMode,
       );
 
   Map<String, dynamic> toJson() => {
@@ -503,6 +519,10 @@ class Preferences {
         'rewindAfterBreak': rewindAfterBreak,
         'audioSpeed': audioSpeed,
         'readaloudSpeed': readaloudSpeed,
+        'skipBackSeconds': skipBackSeconds,
+        'skipForwardSeconds': skipForwardSeconds,
+        'openLastBook': openLastBook,
+        'openLastBookMode': openLastBookMode,
       };
 
   factory Preferences.fromJson(Map<String, dynamic> j) {
@@ -587,6 +607,10 @@ class Preferences {
       rewindAfterBreak: ((j['rewindAfterBreak'] ?? d.rewindAfterBreak) as num).toInt(),
       audioSpeed: ((j['audioSpeed'] ?? d.audioSpeed) as num).toDouble(),
       readaloudSpeed: ((j['readaloudSpeed'] ?? d.readaloudSpeed) as num).toDouble(),
+      skipBackSeconds: ((j['skipBackSeconds'] ?? d.skipBackSeconds) as num).toInt(),
+      skipForwardSeconds: ((j['skipForwardSeconds'] ?? d.skipForwardSeconds) as num).toInt(),
+      openLastBook: j['openLastBook'] ?? d.openLastBook,
+      openLastBookMode: j['openLastBookMode'] ?? d.openLastBookMode,
     );
   }
 }

@@ -25,6 +25,8 @@ import '../models/prefs.dart';
 import '../providers/providers.dart';
 import '../ui/widgets/format_switch.dart';
 import '../ui/widgets/mini_player.dart';
+import '../ui/widgets/skip_button.dart';
+import '../providers/last_opened.dart';
 import '../ui/widgets/speed_control.dart';
 import 'navigation_sheet.dart';
 import 'reader_js.dart';
@@ -89,6 +91,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
     super.initState();
     _player = ref.read(playerProvider.notifier);
     _positions = ref.read(positionServiceProvider);
+    ref.read(lastBookProvider).recordOpened(widget.uuid, widget.format);
     WidgetsBinding.instance.addObserver(this);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     WakelockPlus.enable();
@@ -726,13 +729,13 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
               ]),
             if (_ra)
               Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-                IconButton(icon: Icon(Icons.replay_10_rounded, color: fg), onPressed: mine ? () => ctl.skip(-15) : null),
+                SkipButton(forward: false, seconds: ref.watch(prefsProvider).skipBackSeconds, color: fg, onPressed: mine ? ctl.skipBack : null),
                 IconButton(
                   iconSize: 40,
                   icon: Icon(mine && player.playing ? Icons.pause_circle_filled_rounded : Icons.play_circle_filled_rounded, color: fg),
                   onPressed: _togglePlay,
                 ),
-                IconButton(icon: Icon(Icons.forward_10_rounded, color: fg), onPressed: mine ? () => ctl.skip(15) : null),
+                SkipButton(forward: true, seconds: ref.watch(prefsProvider).skipForwardSeconds, color: fg, onPressed: mine ? ctl.skipForward : null),
                 if (mine)
                   GestureDetector(
                     onTap: () => showModalBottomSheet(context: context, builder: (_) => const SpeedSheet()),

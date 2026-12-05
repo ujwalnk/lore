@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:dynamic_color/dynamic_color.dart';
@@ -10,6 +11,7 @@ import 'data/db.dart';
 import 'core/theme.dart';
 import 'providers/providers.dart';
 import 'router.dart';
+import 'startup.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -24,20 +26,23 @@ Future<void> main() async {
     return true;
   };
 
+  final db = await AppDb.open();
+  final prefs = await db.loadPrefs();
   await JustAudioBackground.init(
     androidNotificationChannelId: 'app.storyteller.audio',
     androidNotificationChannelName: 'Storyteller playback',
     androidNotificationOngoing: true,
+    // Used by headset / Bluetooth fast-forward and rewind keys; read once at
+    // start-up, so a change in Settings applies to those keys after a restart.
+    fastForwardInterval: Duration(seconds: prefs.skipForwardSeconds),
+    rewindInterval: Duration(seconds: prefs.skipBackSeconds),
   );
-  final db = await AppDb.open();
-  final prefs = await db.loadPrefs();
-  runApp(ProviderScope(
-    overrides: [
-      dbProvider.overrideWithValue(db),
-      initialPrefsProvider.overrideWithValue(prefs),
-    ],
-    child: const StorytellerApp(),
-  ));
+  final container = ProviderContainer(overrides: [
+    dbProvider.overrideWithValue(db),
+    initialPrefsProvider.overrideWithValue(prefs),
+  ]);
+  runApp(UncontrolledProviderScope(container: container, child: const StorytellerApp()));
+  unawaited(runStartupTasks(container));
 }
 
 class StorytellerApp extends ConsumerWidget {

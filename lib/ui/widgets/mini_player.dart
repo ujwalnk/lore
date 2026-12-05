@@ -4,7 +4,9 @@ import 'package:go_router/go_router.dart';
 
 import '../../audio/player_controller.dart';
 import '../../models/book.dart';
+import '../../providers/providers.dart';
 import 'book_cover.dart';
+import 'skip_button.dart';
 
 String fmtDuration(Duration d) {
   final h = d.inHours, m = d.inMinutes.remainder(60), s = d.inSeconds.remainder(60);
@@ -21,6 +23,8 @@ class MiniPlayer extends ConsumerWidget {
     if (!st.hasMedia || st.format != BookFormat.audiobook) return const SizedBox.shrink();
     final total = st.duration.inMilliseconds;
     final theme = Theme.of(context);
+    final skipBack = ref.watch(prefsProvider.select((p) => p.skipBackSeconds));
+    final skipForward = ref.watch(prefsProvider.select((p) => p.skipForwardSeconds));
     return Material(
       color: theme.colorScheme.surfaceContainerHighest,
       child: InkWell(
@@ -40,11 +44,11 @@ class MiniPlayer extends ConsumerWidget {
                     Text(st.track?.title ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall),
                   ]),
                 ),
-                IconButton(icon: const Icon(Icons.replay_10_rounded), onPressed: () => ctl.skip(-15)),
+                SkipButton(forward: false, seconds: skipBack, size: 28, onPressed: ctl.skipBack),
                 st.loading
                     ? const Padding(padding: EdgeInsets.all(12), child: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)))
                     : IconButton(iconSize: 32, icon: Icon(st.playing ? Icons.pause_circle_rounded : Icons.play_circle_rounded), onPressed: ctl.toggle),
-                IconButton(icon: const Icon(Icons.forward_10_rounded), onPressed: () => ctl.skip(15)),
+                SkipButton(forward: true, seconds: skipForward, size: 28, onPressed: ctl.skipForward),
               ]),
             ),
           ]),
