@@ -25,7 +25,7 @@ jobs:
             exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "APK will be named Lore-$VERSION.apk"
+          echo "APKs will be named Lore-$VERSION-universal.apk and Lore-$VERSION-arm64.apk"
 
       - uses: actions/setup-java@v4
         with:
@@ -64,23 +64,35 @@ jobs:
       - name: Generate launcher icons
         run: dart run flutter_launcher_icons
 
-      - name: Build release APK
+      - name: Build universal release APK
         run: flutter build apk --release
 
-      - name: Rename APK
+      - name: Save universal APK
         run: |
           mkdir -p dist
-          cp build/app/outputs/flutter-apk/app-release.apk "dist/Lore-${{ steps.version.outputs.version }}.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "dist/Lore-${{ steps.version.outputs.version }}-universal.apk"
 
-      - name: Upload APK artifact
+      - name: Build arm64 release APK
+        run: flutter build apk --release --target-platform android-arm64
+
+      - name: Save arm64 APK
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk "dist/Lore-${{ steps.version.outputs.version }}-arm64.apk"
+          ls -lh dist
+
+      - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
           name: Lore-${{ steps.version.outputs.version }}
-          path: dist/Lore-${{ steps.version.outputs.version }}.apk
+          path: |
+            dist/Lore-${{ steps.version.outputs.version }}-universal.apk
+            dist/Lore-${{ steps.version.outputs.version }}-arm64.apk
           if-no-files-found: error
 
-      - name: Attach APK to GitHub release (tag pushes only)
+      - name: Attach APKs to GitHub release (tag pushes only)
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/Lore-${{ steps.version.outputs.version }}.apk
+          files: |
+            dist/Lore-${{ steps.version.outputs.version }}-universal.apk
+            dist/Lore-${{ steps.version.outputs.version }}-arm64.apk
