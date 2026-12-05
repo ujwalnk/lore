@@ -48,6 +48,19 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      # AGP 9 rejects getDefaultProguardFile('proguard-android.txt'), which some
+      # plugins (e.g. flutter_inappwebview_android) still use. Patch the cached
+      # plugin sources on the runner only; the repo is not modified.
+      - name: Patch plugins for AGP 9 (proguard file)
+        run: |
+          PUB_DIR="${PUB_CACHE:-$HOME/.pub-cache}/hosted"
+          find "$PUB_DIR" -path "*/android/build.gradle*" -type f \
+            -exec grep -l "proguard-android\.txt" {} + \
+            | while read -r f; do
+                echo "Patching $f"
+                sed -i "s/proguard-android\.txt/proguard-android-optimize.txt/g" "$f"
+              done
+
       - name: Generate launcher icons
         run: dart run flutter_launcher_icons
 
@@ -62,12 +75,4 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Lore-${{ steps.version.outputs.version }}
-          path: dist/Lore-${{ steps.version.outputs.version }}.apk
-          if-no-files-found: error
-
-      - name: Attach APK to GitHub release (tag pushes only)
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: dist/Lore-${{ steps.version.outputs.version }}.apk
+          name:
