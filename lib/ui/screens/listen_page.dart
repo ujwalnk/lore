@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../audio/player_controller.dart';
 import '../../models/book.dart';
 import '../../providers/providers.dart';
+import '../widgets/audio_navigation_sheet.dart';
 import '../widgets/book_cover.dart';
 import '../widgets/format_switch.dart';
 import '../widgets/speed_control.dart';
@@ -71,7 +72,7 @@ class _ListenPageState extends ConsumerState<ListenPage> {
           : ListView(padding: const EdgeInsets.all(24), children: [
               Center(child: BookCover(book: book, audio: true, width: MediaQuery.of(context).size.width * .7)),
               const SizedBox(height: 24),
-              Text(st.track?.title ?? '', textAlign: TextAlign.center, style: theme.textTheme.titleLarge),
+              Text(ctl.currentChapter?.title ?? st.track?.title ?? '', textAlign: TextAlign.center, style: theme.textTheme.titleLarge),
               Text(book.authorLabel, textAlign: TextAlign.center),
               const SizedBox(height: 16),
               Slider(
@@ -85,23 +86,28 @@ class _ListenPageState extends ConsumerState<ListenPage> {
               Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(fmtDuration(pos)), Text('-${fmtDuration(total - pos)}')]),
               const SizedBox(height: 8),
               Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-                IconButton(iconSize: 32, icon: const Icon(Icons.skip_previous_rounded), onPressed: ready ? () => ctl.seekToTrack((st.trackIndex - 1).clamp(0, st.tracks.length - 1)) : null),
+                IconButton(iconSize: 32, tooltip: 'Previous chapter', icon: const Icon(Icons.skip_previous_rounded), onPressed: ready ? ctl.previousChapter : null),
                 SkipButton(forward: false, seconds: skipBack, size: 36, onPressed: ready ? ctl.skipBack : null),
                 st.loading
                     ? const SizedBox(width: 64, height: 64, child: Padding(padding: EdgeInsets.all(16), child: CircularProgressIndicator()))
                     : IconButton(iconSize: 64, icon: Icon(st.playing ? Icons.pause_circle_filled_rounded : Icons.play_circle_filled_rounded), onPressed: ready ? ctl.toggle : null),
                 SkipButton(forward: true, seconds: skipForward, size: 36, onPressed: ready ? ctl.skipForward : null),
-                IconButton(iconSize: 32, icon: const Icon(Icons.skip_next_rounded), onPressed: ready ? () => ctl.seekToTrack((st.trackIndex + 1).clamp(0, st.tracks.length - 1)) : null),
+                IconButton(iconSize: 32, tooltip: 'Next chapter', icon: const Icon(Icons.skip_next_rounded), onPressed: ready ? ctl.nextChapter : null),
               ]),
               const SizedBox(height: 16),
-              Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+              Wrap(alignment: WrapAlignment.spaceEvenly, children: [
                 TextButton.icon(icon: const Icon(Icons.speed_rounded), label: Text('${st.speed}x'), onPressed: () => _speedSheet(context)),
                 TextButton.icon(
                   icon: const Icon(Icons.bedtime_rounded),
                   label: Text(st.sleepLeft != null ? fmtDuration(st.sleepLeft!) : st.sleepEndOfTrack ? 'End of track' : 'Sleep'),
                   onPressed: () => _sleepSheet(context),
                 ),
-                TextButton.icon(icon: const Icon(Icons.list_rounded), label: const Text('Tracks'), onPressed: () => _tracksSheet(context)),
+                TextButton.icon(
+                  icon: const Icon(Icons.bookmark_add_outlined),
+                  label: const Text('Bookmark'),
+                  onPressed: ready ? () => _addBookmark(context) : null,
+                ),
+                TextButton.icon(icon: const Icon(Icons.list_rounded), label: const Text('Chapters'), onPressed: ready ? () => _navSheet(context, book) : null),
               ]),
             ]),
     );
@@ -126,26 +132,14 @@ class _ListenPageState extends ConsumerState<ListenPage> {
     );
   }
 
-  void _tracksSheet(BuildContext context) {
-    final st = ref.read(playerProvider);
-    final ctl = ref.read(playerProvider.notifier);
-    showModalBottomSheet(
-      isScrollControlled: true,
-      context: context,
-      builder: (_) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: .7,
-        builder: (_, sc) => ListView.builder(
-          controller: sc,
-          itemCount: st.tracks.length,
-          itemBuilder: (_, i) => ListTile(
-            selected: i == st.trackIndex,
-            title: Text(st.tracks[i].title),
-            trailing: Text(fmtDuration(st.tracks[i].duration)),
-            onTap: () { ctl.seekToTrack(i); Navigator.pop(context); },
-          ),
-        ),
-      ),
-    );
+  Future<void> _addBookmark(BuildContext context) async {
+    await ref.read(playerProvider.notifier).addBookmark();
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Bookmark added'), duration: Duration(seconds: 1)));
+    }
+  }
+
+  void _navSheet(BuildContext context, Book book) {
+    showModalBottomSheet(isScrollControlled: true, context: context, builder: (_) => AudioNavigationSheet(book: book));
   }
 }

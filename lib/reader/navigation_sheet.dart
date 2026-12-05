@@ -28,7 +28,10 @@ class _NavigationSheetState extends ConsumerState<NavigationSheet> {
 
   Future<void> _reload() async {
     final db = ref.read(dbProvider);
-    final b = await db.bookmarks(widget.bookUuid);
+    // audiobook bookmarks (audio locators) belong to the Listen screen
+    final b = (await db.bookmarks(widget.bookUuid))
+        .where((r) => !(BookLocator((jsonDecode(r['locator'] as String) as Map).cast()).type.startsWith('audio')))
+        .toList();
     final h = await db.highlights(widget.bookUuid);
     if (mounted) setState(() { bookmarks = b; highlights = h; });
   }

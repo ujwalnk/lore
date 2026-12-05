@@ -24,6 +24,49 @@ class Track {
   Track(this.href, this.path, this.title, this.duration);
 }
 
+enum ChapterSource { track, ebook, both }
+
+/// A navigable chapter of an audiobook, positioned on the book's overall
+/// timeline (all tracks laid end to end).
+class Chapter {
+  final String title;
+  final Duration start;
+  final ChapterSource source;
+  const Chapter(this.title, this.start, this.source);
+}
+
+/// Chapters closer together than this are treated as the same chapter
+/// (e.g. a track starting with a few seconds of intro before the ebook's
+/// chapter text begins).
+const kChapterMergeWindow = Duration(seconds: 15);
+
+/// Merge audiobook-track chapters with chapters derived from the ebook's
+/// spine / TOC. Sorted by start; near-duplicates collapse into one entry that
+/// keeps the earliest start and prefers the ebook title (track titles are
+/// usually just file names).
+List<Chapter> mergeChapters(List<Chapter> all) {
+  final sorted = [...all]..sort((a, b) => a.start.compareTo(b.start));
+  final out = <Chapter>[];
+  for (final c in sorted) {
+    if (out.isNotEmpty && c.start - out.last.start < kChapterMergeWindow) {
+      final last = out.last;
+      if (last.source == c.source) {
+        // two entries of the same origin are genuinely different chapters
+        // unless they are essentially on top of each other
+        if (c.start - last.start >= const Duration(seconds: 2)) {
+          out.add(c);
+        }
+        continue;
+      }
+      final ebook = last.source == ChapterSource.track ? c : last;
+      out[out.length - 1] = Chapter(ebook.title, last.start, ChapterSource.both);
+      continue;
+    }
+    out.add(c);
+  }
+  return out;
+}
+
 class PlayerState {
   final Book? book;
   final BookFormat? format;
@@ -31,6 +74,7 @@ class PlayerState {
   final Duration position, duration;
   final int trackIndex;
   final List<Track> tracks;
+  final List<Chapter> chapters;
   final double speed;
   final MediaClip? clip;
   final Duration? sleepLeft;
@@ -45,6 +89,7 @@ class PlayerState {
     this.duration = Duration.zero,
     this.trackIndex = 0,
     this.tracks = const [],
+    this.chapters = const [],
     this.speed = 1.0,
     this.clip,
     this.sleepLeft,
@@ -53,7 +98,7 @@ class PlayerState {
 
   PlayerState copyWith({
     Book? book, BookFormat? format, bool? playing, bool? loading, Duration? position,
-    Duration? duration, int? trackIndex, List<Track>? tracks, double? speed,
+    Duration? duration, int? trackIndex, List<Track>? tracks, List<Chapter>? chapters, double? speed,
     Object? clip = _keep, Object? sleepLeft = _keep, bool? sleepEndOfTrack,
   }) =>
       PlayerState(
@@ -65,6 +110,7 @@ class PlayerState {
         duration: duration ?? this.duration,
         trackIndex: trackIndex ?? this.trackIndex,
         tracks: tracks ?? this.tracks,
+        chapters: chapters ?? this.chapters,
         speed: speed ?? this.speed,
         clip: identical(clip, _keep) ? this.clip : clip as MediaClip?,
         sleepLeft: identical(sleepLeft, _keep) ? this.sleepLeft : sleepLeft as Duration?,
@@ -230,12 +276,144 @@ class PlayerController extends Notifier<PlayerState> {
       idx = loc.$1;
       pos = loc.$2;
     }
-    state = state.copyWith(tracks: tracks, trackIndex: idx, duration: tracks[idx].duration, position: pos);
+    state = state.copyWith(
+      tracks: tracks,
+      chapters: format == BookFormat.audiobook ? _trackChapters(tracks) : const [],
+      trackIndex: idx,
+      duration: tracks[idx].duration,
+      position: pos,
+    );
     await player.setAudioSource(ConcatenatingAudioSource(children: sources), initialIndex: idx, initialPosition: pos);
     await player.setSpeed(state.speed);
     state = state.copyWith(loading: false);
-    if (format == BookFormat.audiobook) ref.read(lastBookProvider).recordPlayed(book.uuid, format);
+    if (format == BookFormat.audiobook) {
+      ref.read(lastBookProvider).recordPlayed(book.uuid, format);
+      // Upgrade the track-only chapter list with the ebook's chapters in the
+      // background; playback never waits for it.
+      unawaited(_deriveChapters(book, tracks));
+    }
     if (autoplay) player.play();
+  }
+
+  // --------------------------------------------------------------- chapters
+  List<Chapter> _trackChapters(List<Track> tracks) => [
+        for (var i = 0; i < tracks.length; i++) Chapter(tracks[i].title, _offsets[i], ChapterSource.track),
+      ];
+
+  /// Where a readaloud sentence falls on the audiobook's overall timeline:
+  /// same-named audio file + offset when the readaloud kept the audiobook's
+  /// files, otherwise the same fraction of the total audio.
+  Duration _overallFor(MediaClip clip, EpubPackage pkg, List<Track> tracks) {
+    final key = EpubPackage.audioKey(clip.audioHref);
+    final i = tracks.indexWhere((t) => EpubPackage.audioKey(t.href) == key);
+    if (i >= 0) return _offsets[i] + Duration(milliseconds: (clip.start * 1000).round());
+    final total = tracks.fold<Duration>(Duration.zero, (a, t) => a + t.duration);
+    return Duration(milliseconds: (total.inMilliseconds * pkg.audioFraction(clip)).round());
+  }
+
+  /// Chapters from the readaloud ebook (TOC entries, plus spine documents the
+  /// TOC does not cover when the book has no TOC at all) merged with the
+  /// audiobook's own tracks. Needs the readaloud downloaded, otherwise the
+  /// track list stays as it is.
+  Future<void> _deriveChapters(Book book, List<Track> tracks) async {
+    try {
+      final dl = ref.read(downloadsProvider)['${book.uuid}|${BookFormat.readaloud.apiName}'];
+      if (dl == null || !dl.done) return;
+      final pkg = await EpubPackage.load(await DownloadService.pathFor(book.uuid, BookFormat.readaloud));
+      if (state.book?.uuid != book.uuid || state.format != BookFormat.audiobook) return;
+
+      final ebook = <Chapter>[];
+      final tocPaths = <String>{};
+      for (final t in pkg.toc) {
+        tocPaths.add(t.path);
+        final frag = t.fragment;
+        final clip = (frag == null ? null : pkg.clipFor(t.path, frag)) ?? pkg.clipsFor(t.path).firstOrNull;
+        if (clip == null) continue; // front/back matter with no narration
+        ebook.add(Chapter(t.title.isEmpty ? 'Chapter' : t.title, _overallFor(clip, pkg, tracks), ChapterSource.ebook));
+      }
+      if (pkg.toc.isEmpty) {
+        var n = 0;
+        for (final s in pkg.spine) {
+          final clip = pkg.clipsFor(s.href).firstOrNull;
+          if (clip == null) continue;
+          n++;
+          ebook.add(Chapter('Section $n', _overallFor(clip, pkg, tracks), ChapterSource.ebook));
+        }
+      }
+      if (ebook.isEmpty) return;
+      state = state.copyWith(chapters: mergeChapters([..._trackChapters(tracks), ...ebook]));
+    } catch (e) {
+      log.w('deriving chapters from the ebook failed: $e');
+    }
+  }
+
+  /// Index of the chapter containing [pos] (overall time); -1 when there are none.
+  int chapterIndexAt(Duration pos) {
+    final cs = state.chapters;
+    var lo = 0, hi = cs.length - 1, best = cs.isEmpty ? -1 : 0;
+    while (lo <= hi) {
+      final mid = (lo + hi) >> 1;
+      if (cs[mid].start <= pos) {
+        best = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return best;
+  }
+
+  Chapter? get currentChapter {
+    final i = chapterIndexAt(overallPosition);
+    return i < 0 ? null : state.chapters[i];
+  }
+
+  Future<void> nextChapter() async {
+    final cs = state.chapters;
+    final i = chapterIndexAt(overallPosition);
+    if (i >= 0 && i + 1 < cs.length) await seekOverall(cs[i + 1].start);
+  }
+
+  /// Like a CD player: past the first few seconds it restarts the chapter,
+  /// otherwise it goes to the previous one.
+  Future<void> previousChapter() async {
+    final cs = state.chapters;
+    final i = chapterIndexAt(overallPosition);
+    if (i < 0) return;
+    if (i == 0 || overallPosition - cs[i].start > const Duration(seconds: 3)) {
+      await seekOverall(cs[i].start);
+    } else {
+      await seekOverall(cs[i - 1].start);
+    }
+  }
+
+  // -------------------------------------------------------------- bookmarks
+  /// Bookmark the current spot. Stored in the same `bookmark` table the reader
+  /// uses, as an audio locator (`t=<seconds>` into the current track).
+  Future<void> addBookmark() async {
+    final b = state.book;
+    if (b == null || state.format != BookFormat.audiobook || state.track == null) return;
+    final ch = currentChapter;
+    await ref.read(dbProvider).addBookmark(newUuid(), b.uuid, _audioLocator(title: ch?.title ?? state.track!.title));
+  }
+
+  /// Overall-timeline position of an audio bookmark; null for ebook bookmarks.
+  Duration? overallTimeOf(BookLocator l) {
+    final t = l.audioTime;
+    if (t == null) return null;
+    final i = state.tracks.indexWhere((x) => x.href == l.hrefPath.replaceFirst(RegExp(r'^/'), ''));
+    if (i < 0 || i >= _offsets.length) return null;
+    return _offsets[i] + Duration(milliseconds: (t * 1000).round());
+  }
+
+  /// Jump to a bookmark: audio bookmarks directly, ebook bookmarks through the
+  /// readaloud's sentence timings (or the overall % when there is no readaloud).
+  Future<void> seekToLocator(BookLocator l) async {
+    final b = state.book;
+    if (b == null || state.tracks.isEmpty) return;
+    final fromText = !l.type.startsWith('audio') ? await _locateFromText(b, l, state.tracks) : null;
+    final loc = fromText ?? _locateAudio(l, state.tracks);
+    await player.seek(loc.$2, index: loc.$1);
   }
 
   double _speedFor(BookFormat f) {
@@ -426,16 +604,20 @@ class PlayerController extends Notifier<PlayerState> {
     final b = state.book;
     final t = state.track;
     if (b == null || t == null || state.format != BookFormat.audiobook) return;
+    await ref.read(positionServiceProvider).save(b, _audioLocator());
+  }
+
+  BookLocator _audioLocator({String? title}) {
+    final t = state.track!;
     final total = overallDuration.inMilliseconds;
-    final loc = BookLocator.create(
+    return BookLocator.create(
       href: t.href,
       type: 'audio/mpeg',
-      title: t.title,
+      title: title ?? t.title,
       fragments: ['t=${player.position.inMilliseconds / 1000.0}'],
       progression: t.duration.inMilliseconds == 0 ? 0 : player.position.inMilliseconds / t.duration.inMilliseconds,
       totalProgression: total == 0 ? 0 : overallPosition.inMilliseconds / total,
     );
-    await ref.read(positionServiceProvider).save(b, loc);
   }
 }
 

@@ -41,7 +41,7 @@ class MiniPlayer extends ConsumerWidget {
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text(st.book!.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
-                    Text(st.track?.title ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall),
+                    Text(ctl.currentChapter?.title ?? st.track?.title ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall),
                   ]),
                 ),
                 SkipButton(forward: false, seconds: skipBack, size: 28, onPressed: ctl.skipBack),
