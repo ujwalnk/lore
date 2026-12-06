@@ -78,13 +78,19 @@ class Shelf extends StatelessWidget {
 
 class BookGrid extends StatelessWidget {
   final List<Book> books;
-  const BookGrid({super.key, required this.books});
+
+  /// Set when the grid sits inside another scroll view (e.g. the home list).
+  final bool embedded;
+  final EdgeInsetsGeometry padding;
+  const BookGrid({super.key, required this.books, this.embedded = false, this.padding = const EdgeInsets.all(16)});
   @override
   Widget build(BuildContext context) {
     final w = MediaQuery.of(context).size.width;
     final cols = (w / 130).floor().clamp(2, 8);
     return GridView.builder(
-      padding: const EdgeInsets.all(16),
+      padding: padding,
+      shrinkWrap: embedded,
+      physics: embedded ? const NeverScrollableScrollPhysics() : null,
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: cols, crossAxisSpacing: 12, mainAxisSpacing: 16, childAspectRatio: 0.45),
       itemCount: books.length,

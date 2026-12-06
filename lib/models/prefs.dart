@@ -99,6 +99,9 @@ class Preferences {
   final int skipForwardSeconds;
   final bool openLastBook;
   final String openLastBookMode; // 'ebook' | 'audiobook' | 'last'
+  /// true: every shelf on the home screen. false: home shows only the books
+  /// being read, the other shelves live in the side menu.
+  final bool homeShowAll;
 
   const Preferences({
     this.darkMode = 'auto',
@@ -176,6 +179,7 @@ class Preferences {
     this.skipForwardSeconds = 15,
     this.openLastBook = false,
     this.openLastBookMode = 'last',
+    this.homeShowAll = false,
   });
 
   static const defaultThemes = [
@@ -368,6 +372,7 @@ class Preferences {
     int? skipForwardSeconds,
     bool? openLastBook,
     String? openLastBookMode,
+    bool? homeShowAll,
   }) =>
       Preferences(
         darkMode: darkMode ?? this.darkMode,
@@ -445,6 +450,7 @@ class Preferences {
         skipForwardSeconds: skipForwardSeconds ?? this.skipForwardSeconds,
         openLastBook: openLastBook ?? this.openLastBook,
         openLastBookMode: openLastBookMode ?? this.openLastBookMode,
+        homeShowAll: homeShowAll ?? this.homeShowAll,
       );
 
   Map<String, dynamic> toJson() => {
@@ -525,6 +531,7 @@ class Preferences {
         'skipForwardSeconds': skipForwardSeconds,
         'openLastBook': openLastBook,
         'openLastBookMode': openLastBookMode,
+        'homeShowAll': homeShowAll,
       };
 
   factory Preferences.fromJson(Map<String, dynamic> j) {
@@ -613,6 +620,7 @@ class Preferences {
       skipForwardSeconds: ((j['skipForwardSeconds'] ?? d.skipForwardSeconds) as num).toInt(),
       openLastBook: j['openLastBook'] ?? d.openLastBook,
       openLastBookMode: j['openLastBookMode'] ?? d.openLastBookMode,
+      homeShowAll: j['homeShowAll'] ?? d.homeShowAll,
     );
   }
 }

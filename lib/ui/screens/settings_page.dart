@@ -143,6 +143,19 @@ class SettingsPage extends ConsumerWidget {
               ),
             ]),
 
+            // ----------------------------------------------------------- library
+            _SettingsCard(icon: Icons.space_dashboard_rounded, title: 'Library', children: [
+              SwitchListTile(
+                contentPadding: _tilePad,
+                title: const Text('Show everything on the home screen'),
+                subtitle: Text(prefs.homeShowAll
+                    ? 'All shelves are stacked on the home screen'
+                    : 'Home shows only what you\u2019re reading. Other shelves are in the side menu'),
+                value: prefs.homeShowAll,
+                onChanged: (v) => set((x) => x.copyWith(homeShowAll: v)),
+              ),
+            ]),
+
             // ---------------------------------------------------------- playback
             _SettingsCard(icon: Icons.headphones_rounded, title: 'Playback', children: [
               ListTile(

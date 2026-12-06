@@ -18,7 +18,6 @@ class BookPage extends ConsumerWidget {
     if (book == null) return Scaffold(appBar: AppBar(), body: const Center(child: Text('Book not found')));
     final dl = ref.watch(downloadsProvider);
     final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
     final summary = book.description?.replaceAll(RegExp(r'<[^>]*>'), '').trim();
 
     return Scaffold(
@@ -38,26 +37,17 @@ class BookPage extends ConsumerWidget {
           ),
         ],
       ),
-      body: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 24), children: [
-        _Header(book: book, progress: lib.positions[uuid]?.locator.totalProgression),
-        const SizedBox(height: 14),
-        for (final f in BookFormat.values)
-          if (book.has(f)) _FormatCard(book: book, format: f, info: dl['${book.uuid}|${f.apiName}'] ?? const DownloadInfo('NONE')),
-        if (book.readaloudStatus != null && !book.hasReadaloud)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
-            child: Row(children: [
-              Icon(Icons.info_outline_rounded, size: 16, color: scheme.onSurfaceVariant),
-              const SizedBox(width: 6),
-              Expanded(child: Text('Readaloud is ${book.readaloudStatus!.toLowerCase()} on the server.', style: theme.textTheme.bodySmall)),
-            ]),
-          ),
+      body: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 32), children: [
+        // The choice: ebook / audiobook covers side by side, each one tappable.
+        _FormatPicker(book: book, downloads: dl),
+        const SizedBox(height: 20),
+        _Info(book: book, progress: lib.positions[uuid]?.locator.totalProgression),
         if (summary != null && summary.isNotEmpty) ...[
-          const SizedBox(height: 14),
+          const SizedBox(height: 20),
           _Summary(text: summary),
         ],
         if (book.tags.isNotEmpty) ...[
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           Wrap(spacing: 6, children: [
             for (final t in book.tags)
               ActionChip(
@@ -73,12 +63,12 @@ class BookPage extends ConsumerWidget {
   }
 }
 
-// ------------------------------------------------------------------ header
-/// Covers on the left, everything else about the book on the right.
-class _Header extends ConsumerWidget {
+// -------------------------------------------------------------------- info
+/// Subtitle, people, series, status and progress, under the covers.
+class _Info extends ConsumerWidget {
   final Book book;
   final double? progress;
-  const _Header({required this.book, required this.progress});
+  const _Info({required this.book, required this.progress});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -97,94 +87,47 @@ class _Header extends ConsumerWidget {
 
     final pct = progress?.clamp(0.0, 1.0).toDouble();
 
-    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _Covers(book: book),
-      const SizedBox(width: 16),
-      Expanded(
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          if (book.subtitle != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Text(book.subtitle!, maxLines: 2, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleSmall?.copyWith(color: scheme.onSurfaceVariant)),
-            ),
-          if (book.authors.isNotEmpty)
-            Wrap(spacing: 6, children: [
-              for (var i = 0; i < book.authors.length; i++)
-                link(i < book.authors.length - 1 ? '${book.authors[i].name},' : book.authors[i].name, '/author/${book.authors[i].uuid}'),
-            ]),
-          if (book.narrators.isNotEmpty)
-            Wrap(spacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              Icon(Icons.mic_none_rounded, size: 16, color: scheme.onSurfaceVariant),
-              Text('Narrated by', style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
-              for (var i = 0; i < book.narrators.length; i++)
-                link(i < book.narrators.length - 1 ? '${book.narrators[i].name},' : book.narrators[i].name, '/narrator/${book.narrators[i].uuid}'),
-            ]),
-          if (book.series.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Wrap(spacing: 6, children: [
-              for (final s in book.series)
-                ActionChip(
-                  visualDensity: VisualDensity.compact,
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  avatar: const Icon(Icons.collections_bookmark_rounded, size: 16),
-                  label: Text('${s.name}${s.position != null ? ' #${s.position!.toStringAsFixed(s.position! % 1 == 0 ? 0 : 1)}' : ''}'),
-                  onPressed: () => context.push('/series/${s.uuid}'),
-                ),
-            ]),
-          ],
-          if (statuses.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            _StatusPill(book: book, statuses: statuses),
-          ],
-          if (pct != null) ...[
-            const SizedBox(height: 10),
-            LinearProgressIndicator(value: pct, minHeight: 6),
-            Padding(
-              padding: const EdgeInsets.only(top: 3),
-              child: Text('${(pct * 100).round()}% complete', style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
-            ),
-          ],
-        ]),
-      ),
-    ]);
-  }
-}
-
-/// Portrait text cover, with the square audiobook cover tucked over its corner
-/// when the book has both, so the pair takes little more room than one cover.
-class _Covers extends ConsumerWidget {
-  final Book book;
-  const _Covers({required this.book});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    const w = 104.0;
-    final text = book.hasEbook || book.hasReadaloud;
-    final textFormat = book.hasEbook ? BookFormat.ebook : BookFormat.readaloud;
-    if (!text) return _tappableCover(context, ref, book, BookFormat.audiobook, w);
-    if (!book.hasAudiobook) return _tappableCover(context, ref, book, textFormat, w);
-
-    const aw = 62.0, overlap = 24.0;
-    final scheme = Theme.of(context).colorScheme;
-    return SizedBox(
-      width: w + overlap,
-      height: w * 352 / 232 + 6,
-      child: Stack(children: [
-        Positioned(left: 0, top: 0, child: _tappableCover(context, ref, book, textFormat, w)),
-        Positioned(
-          right: 0,
-          bottom: 0,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(9),
-              border: Border.all(color: scheme.surface, width: 3),
-              boxShadow: const [BoxShadow(color: Color(0x40000000), blurRadius: 6, offset: Offset(0, 2))],
-            ),
-            child: _tappableCover(context, ref, book, BookFormat.audiobook, aw),
-          ),
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (book.subtitle != null)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Text(book.subtitle!, style: theme.textTheme.titleSmall?.copyWith(color: scheme.onSurfaceVariant)),
         ),
-      ]),
-    );
+      if (book.authors.isNotEmpty)
+        Wrap(spacing: 6, children: [
+          for (var i = 0; i < book.authors.length; i++)
+            link(i < book.authors.length - 1 ? '${book.authors[i].name},' : book.authors[i].name, '/author/${book.authors[i].uuid}'),
+        ]),
+      if (book.narrators.isNotEmpty)
+        Wrap(spacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          Icon(Icons.mic_none_rounded, size: 16, color: scheme.onSurfaceVariant),
+          Text('Narrated by', style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+          for (var i = 0; i < book.narrators.length; i++)
+            link(i < book.narrators.length - 1 ? '${book.narrators[i].name},' : book.narrators[i].name, '/narrator/${book.narrators[i].uuid}'),
+        ]),
+      if (book.series.isNotEmpty || statuses.isNotEmpty) ...[
+        const SizedBox(height: 10),
+        Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          for (final s in book.series)
+            ActionChip(
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              avatar: const Icon(Icons.collections_bookmark_rounded, size: 16),
+              label: Text('${s.name}${s.position != null ? ' #${s.position!.toStringAsFixed(s.position! % 1 == 0 ? 0 : 1)}' : ''}'),
+              onPressed: () => context.push('/series/${s.uuid}'),
+            ),
+          if (statuses.isNotEmpty) _StatusPill(book: book, statuses: statuses),
+        ]),
+      ],
+      if (pct != null) ...[
+        const SizedBox(height: 14),
+        ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(value: pct, minHeight: 6)),
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Text('${(pct * 100).round()}% complete', style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+        ),
+      ],
+    ]);
   }
 }
 
@@ -262,155 +205,342 @@ class _SummaryState extends State<_Summary> {
   }
 }
 
-// ------------------------------------------------------------ format cards
-/// One slim row per format: icon, name + state, and the actions that make
-/// sense right now (download / pause / resume / cancel / open / remove).
-class _FormatCard extends ConsumerWidget {
-  final Book book;
-  final BookFormat format;
-  final DownloadInfo info;
-  const _FormatCard({required this.book, required this.format, required this.info});
+// ----------------------------------------------------------- format picker
+String _stateText(DownloadInfo info) {
+  // info.progress runs 0..0.9 for the transfer; show it as 0..100%.
+  final pctText = '${((info.progress / 0.9).clamp(0.0, 1.0) * 100).round()}%';
+  if (info.done) return 'On this device';
+  if (info.downloading) {
+    if (info.progress == 0) {
+      return info.received > 0 ? '${(info.received / 1048576).toStringAsFixed(1)} MB' : 'Starting\u2026';
+    }
+    return 'Downloading \u00b7 $pctText';
+  }
+  if (info.extracting) return 'Unpacking\u2026';
+  if (info.paused) return 'Paused \u00b7 $pctText';
+  if (info.failed) return info.resumable ? 'Interrupted \u00b7 $pctText' : 'Download failed';
+  return 'Not downloaded';
+}
 
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final dls = ref.read(downloadsProvider.notifier);
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final icon = switch (format) {
+IconData _iconFor(BookFormat f) => switch (f) {
       BookFormat.readaloud => Icons.record_voice_over_rounded,
       BookFormat.ebook => Icons.menu_book_rounded,
       BookFormat.audiobook => Icons.headphones_rounded,
     };
 
-    // info.progress runs 0..0.9 for the transfer; show it as 0..100%.
-    final pct = (info.progress / 0.9).clamp(0.0, 1.0).toDouble();
-    final pctText = '${(pct * 100).round()}%';
-    final subtitle = info.done
-        ? 'On this device'
-        : info.downloading
-            ? (info.progress == 0
-                ? (info.received > 0 ? 'Downloading \u00b7 ${(info.received / 1048576).toStringAsFixed(1)} MB' : 'Starting\u2026')
-                : 'Downloading \u00b7 $pctText')
-            : info.extracting
-                ? 'Unpacking\u2026'
-                : info.paused
-                    ? 'Paused \u00b7 $pctText'
-                    : info.failed
-                        ? (info.resumable ? 'Interrupted \u00b7 $pctText' : 'Download failed')
-                        : 'Not downloaded';
+String _openLabel(BookFormat f) => f == BookFormat.audiobook ? 'Listen' : 'Read';
 
-    ButtonStyle? small(Color? fg) => IconButton.styleFrom(
-          visualDensity: VisualDensity.compact,
-          foregroundColor: fg,
+/// Opens [format] when it is on the device, otherwise starts (or resumes) its
+/// download.
+void _openOrDownload(BuildContext context, WidgetRef ref, Book book, BookFormat format) {
+  final info = ref.read(downloadsProvider)['${book.uuid}|${format.apiName}'];
+  if (info != null && info.done) {
+    context.push(routeFor(book, format));
+    return;
+  }
+  if (info == null || !info.active) ref.read(downloadsProvider.notifier).start(book, format);
+  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Downloading the ${format.label.toLowerCase()} first\u2026')));
+}
+
+Future<void> _confirmRemove(BuildContext context, WidgetRef ref, Book book, BookFormat format) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: const Text('Remove download?'),
+      content: Text('Remove the ${format.label.toLowerCase()} from this device?'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+        TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Remove')),
+      ],
+    ),
+  );
+  if (ok == true) await ref.read(downloadsProvider.notifier).remove(book, format);
+}
+
+/// The one decision on this screen: the text cover (ebook, or readaloud when
+/// that is all there is) and the audiobook cover side by side, both the same
+/// height and both big enough to hit without aiming. Readaloud, when it comes
+/// as well as an ebook, gets a single row of its own underneath.
+class _FormatPicker extends StatelessWidget {
+  final Book book;
+  final Map<String, DownloadInfo> downloads;
+  const _FormatPicker({required this.book, required this.downloads});
+
+  DownloadInfo _info(BookFormat f) => downloads['${book.uuid}|${f.apiName}'] ?? const DownloadInfo('NONE');
+
+  @override
+  Widget build(BuildContext context) {
+    final hasText = book.hasEbook || book.hasReadaloud;
+    final textFormat = book.hasEbook ? BookFormat.ebook : BookFormat.readaloud;
+    final both = hasText && book.hasAudiobook;
+    final scheme = Theme.of(context).colorScheme;
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      LayoutBuilder(builder: (context, c) {
+        const gap = 16.0, textRatio = 232 / 352;
+        // Cover sizes (width, height). With both, they share one height and
+        // together span the full width; a lone cover is shown larger.
+        final double textW, textH, audioS;
+        if (both) {
+          final h = ((c.maxWidth - gap) / (textRatio + 1)).clamp(0.0, 240.0).toDouble();
+          textH = h;
+          textW = h * textRatio;
+          audioS = h;
+        } else {
+          textW = (c.maxWidth * 0.5).clamp(0.0, 200.0).toDouble();
+          textH = textW / textRatio;
+          audioS = (c.maxWidth * 0.64).clamp(0.0, 240.0).toDouble();
+        }
+        final tiles = <Widget>[
+          if (hasText) _FormatTile(book: book, format: textFormat, info: _info(textFormat), coverWidth: textW, height: textH),
+          if (book.hasAudiobook) _FormatTile(book: book, format: BookFormat.audiobook, info: _info(BookFormat.audiobook), coverWidth: audioS, height: audioS),
+        ];
+        return Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (var i = 0; i < tiles.length; i++) ...[
+              if (i > 0) const SizedBox(width: gap),
+              tiles[i],
+            ],
+          ],
         );
-
-    final List<Widget> actions;
-    if (info.downloading) {
-      actions = [
-        IconButton(style: small(null), icon: const Icon(Icons.pause_rounded), tooltip: 'Pause', onPressed: () => dls.pause(book, format)),
-        IconButton(style: small(null), icon: const Icon(Icons.close_rounded), tooltip: 'Cancel', onPressed: () => dls.cancel(book, format)),
-      ];
-    } else if (info.extracting) {
-      actions = const [
-        Padding(padding: EdgeInsets.all(10), child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5))),
-      ];
-    } else if (info.resumable) {
-      actions = [
-        IconButton.filledTonal(
-          style: small(null),
-          icon: const Icon(Icons.play_arrow_rounded),
-          tooltip: 'Resume',
-          onPressed: () => dls.resume(book, format),
-        ),
-        IconButton(style: small(null), icon: const Icon(Icons.close_rounded), tooltip: 'Discard download', onPressed: () => dls.cancel(book, format)),
-      ];
-    } else if (info.done) {
-      actions = [
-        FilledButton.tonal(
-          style: FilledButton.styleFrom(
-            visualDensity: VisualDensity.compact,
-            minimumSize: const Size(0, 36),
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-          ),
-          onPressed: () => context.push(routeFor(book, format)),
-          child: Text(format == BookFormat.audiobook ? 'Listen' : 'Read'),
-        ),
-        IconButton(
-          style: small(null),
-          icon: const Icon(Icons.delete_outline_rounded),
-          tooltip: 'Remove from device',
-          onPressed: () async {
-            final ok = await showDialog<bool>(
-              context: context,
-              builder: (c) => AlertDialog(
-                title: const Text('Remove download?'),
-                content: Text('Remove the ${format.label.toLowerCase()} from this device?'),
-                actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')), TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Remove'))],
-              ),
-            );
-            if (ok == true) await dls.remove(book, format);
-          },
-        ),
-      ];
-    } else {
-      actions = [
-        IconButton.filledTonal(
-          style: small(null),
-          icon: Icon(info.failed ? Icons.refresh_rounded : Icons.download_rounded),
-          tooltip: info.failed ? 'Retry' : 'Download',
-          onPressed: () => dls.start(book, format),
-        ),
-      ];
-    }
-
-    final showBar = info.active || info.paused || (info.failed && info.resumable);
-    return Card.filled(
-      margin: const EdgeInsets.symmetric(vertical: 3),
-      clipBehavior: Clip.antiAlias,
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
+      }),
+      if (book.hasEbook && book.hasReadaloud) ...[
+        const SizedBox(height: 16),
+        _ReadaloudRow(book: book, info: _info(BookFormat.readaloud)),
+      ],
+      if (book.readaloudStatus != null && !book.hasReadaloud)
         Padding(
-          padding: const EdgeInsets.fromLTRB(14, 4, 6, 4),
-          child: Row(children: [
-            Icon(icon, size: 22, color: scheme.primary),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                  Text(format.label, style: theme.textTheme.titleSmall),
-                  Text(subtitle, style: theme.textTheme.bodySmall?.copyWith(color: info.failed ? scheme.error : scheme.onSurfaceVariant)),
-                ]),
-              ),
+          padding: const EdgeInsets.only(top: 12),
+          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(Icons.info_outline_rounded, size: 16, color: scheme.onSurfaceVariant),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text('Readaloud is ${book.readaloudStatus!.toLowerCase()} on the server.',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
             ),
-            ...actions,
           ]),
         ),
-        if (showBar) LinearProgressIndicator(value: info.extracting || (info.downloading && info.progress == 0) ? null : pct, minHeight: 3),
+    ]);
+  }
+}
+
+/// A cover with its name, state and a single clear action beneath it.
+class _FormatTile extends ConsumerWidget {
+  final Book book;
+  final BookFormat format;
+  final DownloadInfo info;
+  final double coverWidth;
+  final double height;
+  const _FormatTile({required this.book, required this.format, required this.info, required this.coverWidth, required this.height});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final dls = ref.read(downloadsProvider.notifier);
+    final pct = (info.progress / 0.9).clamp(0.0, 1.0).toDouble();
+    final audio = format == BookFormat.audiobook;
+
+    // Small state badge on the cover's corner.
+    final Widget badge;
+    if (info.done) {
+      badge = Icon(Icons.check_circle_rounded, size: 22, color: scheme.primary);
+    } else if (info.active) {
+      badge = SizedBox(
+        width: 20,
+        height: 20,
+        child: CircularProgressIndicator(strokeWidth: 3, value: info.extracting || info.progress == 0 ? null : pct),
+      );
+    } else {
+      badge = Icon(info.failed ? Icons.error_rounded : Icons.download_for_offline_rounded, size: 22, color: info.failed ? scheme.error : scheme.onSurfaceVariant);
+    }
+
+    final ButtonStyle btn = FilledButton.styleFrom(
+      minimumSize: const Size.fromHeight(44),
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+    );
+
+    final Widget action;
+    if (info.downloading) {
+      action = Row(children: [
+        Expanded(child: Tooltip(message: 'Pause', child: FilledButton.tonal(style: btn, onPressed: () => dls.pause(book, format), child: const Icon(Icons.pause_rounded)))),
+        const SizedBox(width: 8),
+        Expanded(child: Tooltip(message: 'Cancel', child: OutlinedButton(style: btn, onPressed: () => dls.cancel(book, format), child: const Icon(Icons.close_rounded)))),
+      ]);
+    } else if (info.extracting) {
+      action = const SizedBox(height: 44);
+    } else if (info.resumable) {
+      action = Row(children: [
+        Expanded(child: Tooltip(message: 'Resume', child: FilledButton.tonal(style: btn, onPressed: () => dls.resume(book, format), child: const Icon(Icons.play_arrow_rounded)))),
+        const SizedBox(width: 8),
+        Expanded(child: Tooltip(message: 'Discard download', child: OutlinedButton(style: btn, onPressed: () => dls.cancel(book, format), child: const Icon(Icons.close_rounded)))),
+      ]);
+    } else if (info.done) {
+      action = FilledButton(
+        style: btn,
+        onPressed: () => context.push(routeFor(book, format)),
+        child: Text(_openLabel(format)),
+      );
+    } else {
+      action = FilledButton.tonal(
+        style: btn,
+        onPressed: () => dls.start(book, format),
+        child: FittedBox(fit: BoxFit.scaleDown, child: Text(info.failed ? 'Retry' : 'Download')),
+      );
+    }
+
+    return SizedBox(
+      width: coverWidth,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        // The cover itself is the big tap target.
+        SizedBox(
+          height: height,
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            child: Material(
+              elevation: 3,
+              shadowColor: Colors.black54,
+              borderRadius: BorderRadius.circular(14),
+              clipBehavior: Clip.antiAlias,
+              child: Stack(children: [
+                BookCover(book: book, audio: audio, width: coverWidth, radius: BorderRadius.zero),
+                Positioned.fill(
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(onTap: () => _openOrDownload(context, ref, book, format)),
+                  ),
+                ),
+                Positioned(
+                  right: 6,
+                  bottom: 6,
+                  child: IgnorePointer(
+                    child: Container(
+                      padding: const EdgeInsets.all(3),
+                      decoration: BoxDecoration(color: scheme.surface.withValues(alpha: .92), shape: BoxShape.circle),
+                      child: badge,
+                    ),
+                  ),
+                ),
+              ]),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Row(children: [
+          Icon(_iconFor(format), size: 18, color: scheme.primary),
+          const SizedBox(width: 6),
+          Expanded(child: Text(format.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleSmall)),
+          if (info.done)
+            SizedBox(
+              width: 28,
+              height: 28,
+              child: IconButton(
+                padding: EdgeInsets.zero,
+                iconSize: 20,
+                icon: const Icon(Icons.delete_outline_rounded),
+                tooltip: 'Remove from device',
+                onPressed: () => _confirmRemove(context, ref, book, format),
+              ),
+            ),
+        ]),
+        Padding(
+          padding: const EdgeInsets.only(top: 2, bottom: 10),
+          child: Text(
+            _stateText(info),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall?.copyWith(color: info.failed ? scheme.error : scheme.onSurfaceVariant),
+          ),
+        ),
+        if (info.active || info.paused || (info.failed && info.resumable))
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: LinearProgressIndicator(value: info.extracting || (info.downloading && info.progress == 0) ? null : pct, minHeight: 4),
+            ),
+          ),
+        action,
         if (info.failed && info.error != null)
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
-            child: Align(alignment: Alignment.centerLeft, child: Text('Download failed: ${info.error}', style: theme.textTheme.bodySmall?.copyWith(color: scheme.error))),
+            padding: const EdgeInsets.only(top: 6),
+            child: Text('Failed: ${info.error}', maxLines: 3, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall?.copyWith(color: scheme.error)),
           ),
       ]),
     );
   }
 }
 
-/// A cover that opens its format: audiobook cover -> player, ebook cover ->
-/// reader. If that format is not downloaded yet it starts (or resumes) the
-/// download.
-Widget _tappableCover(BuildContext context, WidgetRef ref, Book book, BookFormat format, double width) {
-  return GestureDetector(
-    behavior: HitTestBehavior.opaque,
-    onTap: () {
-      final info = ref.read(downloadsProvider)['${book.uuid}|${format.apiName}'];
-      if (info != null && info.done) {
-        context.push(routeFor(book, format));
-      } else {
-        if (info == null || !info.active) ref.read(downloadsProvider.notifier).start(book, format);
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Downloading the ${format.label.toLowerCase()} first\u2026')));
-      }
-    },
-    child: BookCover(book: book, audio: format == BookFormat.audiobook, width: width),
-  );
+/// Readaloud next to an ebook: one tonal row, same actions as a cover tile.
+class _ReadaloudRow extends ConsumerWidget {
+  final Book book;
+  final DownloadInfo info;
+  const _ReadaloudRow({required this.book, required this.info});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    const format = BookFormat.readaloud;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final dls = ref.read(downloadsProvider.notifier);
+    final pct = (info.progress / 0.9).clamp(0.0, 1.0).toDouble();
+
+    final List<Widget> actions;
+    if (info.downloading) {
+      actions = [
+        IconButton(icon: const Icon(Icons.pause_rounded), tooltip: 'Pause', onPressed: () => dls.pause(book, format)),
+        IconButton(icon: const Icon(Icons.close_rounded), tooltip: 'Cancel', onPressed: () => dls.cancel(book, format)),
+      ];
+    } else if (info.extracting) {
+      actions = const [Padding(padding: EdgeInsets.all(12), child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5)))];
+    } else if (info.resumable) {
+      actions = [
+        IconButton.filledTonal(icon: const Icon(Icons.play_arrow_rounded), tooltip: 'Resume', onPressed: () => dls.resume(book, format)),
+        IconButton(icon: const Icon(Icons.close_rounded), tooltip: 'Discard download', onPressed: () => dls.cancel(book, format)),
+      ];
+    } else if (info.done) {
+      actions = [
+        IconButton(
+          icon: const Icon(Icons.delete_outline_rounded),
+          tooltip: 'Remove from device',
+          onPressed: () => _confirmRemove(context, ref, book, format),
+        ),
+        FilledButton(onPressed: () => context.push(routeFor(book, format)), child: const Text('Read')),
+      ];
+    } else {
+      actions = [
+        FilledButton.tonal(onPressed: () => dls.start(book, format), child: Text(info.failed ? 'Retry' : 'Download')),
+      ];
+    }
+
+    return Card.filled(
+      margin: EdgeInsets.zero,
+      color: scheme.surfaceContainerHigh,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      clipBehavior: Clip.antiAlias,
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 10, 10),
+          child: Row(children: [
+            Icon(_iconFor(format), color: scheme.primary),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                Text(format.label, style: theme.textTheme.titleSmall),
+                Text(
+                  info.done || info.active || info.paused || info.failed ? _stateText(info) : 'Text and audio in sync',
+                  style: theme.textTheme.bodySmall?.copyWith(color: info.failed ? scheme.error : scheme.onSurfaceVariant),
+                ),
+              ]),
+            ),
+            ...actions,
+          ]),
+        ),
+        if (info.active || info.paused || (info.failed && info.resumable))
+          LinearProgressIndicator(value: info.extracting || (info.downloading && info.progress == 0) ? null : pct, minHeight: 3),
+      ]),
+    );
+  }
 }
