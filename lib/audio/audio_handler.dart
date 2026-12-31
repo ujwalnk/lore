@@ -45,12 +45,26 @@ class LoreAudioHandler extends BaseAudioHandler with SeekHandler {
 
   final _subs = <StreamSubscription>[];
 
+  final _ready = Completer<void>();
+
+  /// Called once startup has loaded the last audiobook (or found none).
+  void markReady() {
+    if (!_ready.isCompleted) _ready.complete();
+  }
+
+  /// A widget or headset button can start the app cold: hold the command until
+  /// there is something to play.
+  Future<void> _loaded() async {
+    if (_item == null) await _ready.future.timeout(const Duration(seconds: 15), onTimeout: () {});
+  }
+
   // `mediaItem` is unseeded: reading `.value` before the first item throws.
   MediaItem? get _item => mediaItem.hasValue ? mediaItem.value : null;
 
   // ------------------------------------------------------------- transport
   @override
   Future<void> play() async {
+    await _loaded();
     final hook = onPlay;
     if (hook != null) return hook();
     // Not awaited on purpose: just_audio's play() completes only when playback
@@ -80,13 +94,15 @@ class LoreAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> skipToPrevious() => rewind();
 
   @override
-  Future<void> fastForward() {
+  Future<void> fastForward() async {
+    await _loaded();
     final hook = onSkipForward;
     return hook != null ? hook() : _seekBy(fallbackForward);
   }
 
   @override
-  Future<void> rewind() {
+  Future<void> rewind() async {
+    await _loaded();
     final hook = onSkipBack;
     return hook != null ? hook() : _seekBy(-fallbackBack);
   }

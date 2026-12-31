@@ -1,4 +1,4 @@
-<!-- sync-timestamp: 1798741062 (2026-12-31T18:17:42Z) -->
+<!-- sync-timestamp: 1798742667 (2026-12-31T18:44:27Z) -->
 # Lore (Storyteller Flutter client): repo context
 
 Flutter rewrite of the Storyteller mobile app (original: React Native / Expo, `applications/mobile`).
@@ -77,3 +77,4 @@ Android Auto / CarPlay, home-screen mini-player widget, hinge/foldable support, 
 - Long press / double tap on a `BookTile` opens ebook or audiobook (`longPressOpens` pref; `ui/widgets/open_book.dart`).
 - Widgets (2x2, 2x4, no seek bar): `lib/home_widget_sync.dart` pushes data via `home_widget`; native side is `LoreWidgets.kt` + `res/*/lore_widget_*`.
 - Widget taps are `lorewidget://` URIs handled in `startup.dart`; Flutter deep linking is disabled in the manifest.
+- Widgets show the latest audiobook (`lastPlayed`). Rewind / play / forward send media-button broadcasts to audio_service; `LoreAudioHandler.markReady` holds cold-start presses until preload finishes.

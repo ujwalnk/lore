@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:home_widget/home_widget.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import 'audio/audio_handler.dart';
 import 'audio/player_controller.dart';
 import 'home_widget_sync.dart';
 import 'models/book.dart';
@@ -93,6 +94,9 @@ Future<void> runStartupTasks(ProviderContainer c) async {
     if (launched != BookFormat.audiobook) await _preloadAudio(c, store, done);
   } catch (e, st) {
     log.w('startup tasks failed: $e', stackTrace: st);
+  } finally {
+    // Releases a play / skip press that arrived while the app was still loading.
+    c.read(audioHandlerProvider).markReady();
   }
 }
 
@@ -110,7 +114,7 @@ Future<Uri?> _listenToWidget(ProviderContainer c) async {
   }
 }
 
-/// lorewidget://continue|read|book?uuid=...
+/// lorewidget://listen|read?uuid=...
 Future<BookFormat?> _openFromWidget(ProviderContainer c, Uri uri) async {
   final uuid = uri.queryParameters['uuid'];
   final book = uuid == null ? null : c.read(libraryProvider).byUuid(uuid);
@@ -120,16 +124,9 @@ Future<BookFormat?> _openFromWidget(ProviderContainer c, Uri uri) async {
       if (r['status'] == 'DOWNLOADED' && r['bookUuid'] == book.uuid)
         ...BookFormat.values.where((f) => f.apiName == r['format'])
   };
-  final last = await c.read(lastBookProvider).opened();
-  final lastFormat = last?.uuid == book.uuid ? last!.format : BookFormat.ebook;
-
   BookFormat? format;
-  var play = false;
-  if (uri.host == 'continue') {
-    format = resolveLastFormat(book: book, lastFormat: lastFormat, mode: kLastModeLast, onDevice: done.contains);
-    // Last read silently: stay silent even if only the readaloud copy is on the device.
-    if (lastFormat == BookFormat.ebook && format == BookFormat.readaloud) format = BookFormat.ebook;
-    play = format == BookFormat.audiobook || format == BookFormat.readaloud;
+  if (uri.host == 'listen') {
+    if (done.contains(BookFormat.audiobook)) format = BookFormat.audiobook;
   } else if (uri.host == 'read') {
     if (done.contains(BookFormat.ebook) || done.contains(BookFormat.readaloud)) format = BookFormat.ebook;
   }
@@ -143,7 +140,7 @@ Future<BookFormat?> _openFromWidget(ProviderContainer c, Uri uri) async {
   }
   // "Read" may resolve to the readaloud copy, so wait for whichever is on the device.
   final needed = done.contains(format) ? format : BookFormat.readaloud;
-  await _openScreen(c, book, needed, route: routeFor(book, format, play: play));
+  await _openScreen(c, book, needed, route: routeFor(book, format));
   return format;
 }
 

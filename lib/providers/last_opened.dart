@@ -33,7 +33,10 @@ class LastBookStore {
     onOpened?.call();
   }
   Future<LastBook?> opened() => _read('lastOpened');
-  Future<void> recordPlayed(String uuid, BookFormat f) => _write('lastPlayed', uuid, f);
+  Future<void> recordPlayed(String uuid, BookFormat f) async {
+    await _write('lastPlayed', uuid, f);
+    onOpened?.call();
+  }
   Future<LastBook?> played() => _read('lastPlayed');
 
   Future<void> _write(String key, String uuid, BookFormat f) =>
