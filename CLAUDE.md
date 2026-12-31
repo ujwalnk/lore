@@ -1,4 +1,4 @@
-<!-- sync-timestamp: 1798740186 (2026-12-31T18:03:06Z) -->
+<!-- sync-timestamp: 1798741062 (2026-12-31T18:17:42Z) -->
 # Lore (Storyteller Flutter client): repo context
 
 Flutter rewrite of the Storyteller mobile app (original: React Native / Expo, `applications/mobile`).
@@ -72,3 +72,8 @@ Android Auto / CarPlay, home-screen mini-player widget, hinge/foldable support, 
 ## Assets
 
 `assets/fonts/`: EB Garamond, Cormorant Garamond (OFL), Literata, Bookerly, OpenDyslexic, Young Serif. `assets/images/` (icon, logo), `assets/app_icon.png` (for `flutter_launcher_icons`). Note: the `pubspec.yaml` asset list covers only `assets/images/` plus the declared font families; `UI font Inter` mentioned in the README is not declared in the font list.
+## Quick open and home screen widgets (Android)
+
+- Long press / double tap on a `BookTile` opens ebook or audiobook (`longPressOpens` pref; `ui/widgets/open_book.dart`).
+- Widgets (2x2, 2x4, no seek bar): `lib/home_widget_sync.dart` pushes data via `home_widget`; native side is `LoreWidgets.kt` + `res/*/lore_widget_*`.
+- Widget taps are `lorewidget://` URIs handled in `startup.dart`; Flutter deep linking is disabled in the manifest.

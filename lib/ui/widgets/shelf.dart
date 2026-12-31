@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../models/book.dart';
 import '../../providers/providers.dart';
 import 'book_cover.dart';
+import 'open_book.dart';
 
 /// Small badge row showing which formats are on-device.
 class DownloadBadge extends ConsumerWidget {
@@ -19,14 +20,21 @@ class DownloadBadge extends ConsumerWidget {
   }
 }
 
-class BookTile extends StatelessWidget {
+class BookTile extends ConsumerWidget {
   final Book book;
   final double width;
   const BookTile({super.key, required this.book, this.width = 120});
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    void quickOpen({required bool longPress}) {
+      final audioOnLongPress = ref.read(prefsProvider).longPressOpens == 'audiobook';
+      openBook(context, ref, book, audio: longPress == audioOnLongPress);
+    }
+
     return InkWell(
       onTap: () => context.push('/book/${book.uuid}'),
+      onLongPress: () => quickOpen(longPress: true),
+      onDoubleTap: () => quickOpen(longPress: false),
       child: SizedBox(
         width: width,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

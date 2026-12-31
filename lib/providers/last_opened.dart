@@ -25,7 +25,13 @@ class LastBookStore {
   final AppDb _db;
   LastBookStore(this._db);
 
-  Future<void> recordOpened(String uuid, BookFormat f) => _write('lastOpened', uuid, f);
+  /// Set by the home screen widget sync, to redraw when another book is opened.
+  void Function()? onOpened;
+
+  Future<void> recordOpened(String uuid, BookFormat f) async {
+    await _write('lastOpened', uuid, f);
+    onOpened?.call();
+  }
   Future<LastBook?> opened() => _read('lastOpened');
   Future<void> recordPlayed(String uuid, BookFormat f) => _write('lastPlayed', uuid, f);
   Future<LastBook?> played() => _read('lastPlayed');

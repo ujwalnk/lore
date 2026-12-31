@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -284,8 +285,9 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
       'prevTitle': _pkg != null && _spine > 0 ? _tocTitle(_pkg!.spine[_spine - 1].href) : null,
       'columns': p.columns,
       'maxCols': p.maxColumns,
-      'mt': p.marginTop.round(),
-      'mb': p.marginBottom.round(),
+      // The header / footer live in the margins, so keep room for them.
+      'mt': (p.showHeader ? math.max(p.marginTop, p.hfFontSize + 12) : p.marginTop).round(),
+      'mb': (p.showFooter ? math.max(p.marginBottom, p.hfFontSize + 12) : p.marginBottom).round(),
       'ml': p.marginLeft.round(),
       'mr': p.marginRight.round(),
       'gapPct': p.gapPercent,
@@ -625,12 +627,23 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
     final total = _pkg!.totalProgression(_spine, _progression);
     final player = ref.watch(playerProvider);
 
+    // The page margin may sit inside the camera cutout inset, so the two are
+    // not added together. Scroll mode and the header / footer need the full inset.
+    final view = MediaQuery.viewPaddingOf(context);
+    double inset(double cutout, double margin, bool full) => full ? cutout : math.max(0.0, cutout - margin);
+
     return Scaffold(
         backgroundColor: bg,
         body: Stack(children: [
           if (prefs.bgImage.isNotEmpty) _backgroundImage(prefs),
           Positioned.fill(
-            child: SafeArea(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                view.left,
+                inset(view.top, prefs.marginTop, prefs.scroll || prefs.showHeader),
+                view.right,
+                inset(view.bottom, prefs.marginBottom, prefs.scroll || prefs.showFooter),
+              ),
               child: InAppWebView(
                 initialUrlRequest: URLRequest(url: _urlFor(_spine)),
                 initialUserScripts: UnmodifiableListView([
@@ -665,7 +678,19 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
           if (prefs.showHeader || prefs.showFooter) _headerFooter(prefs, fg, total),
           if (!_ready) Positioned.fill(child: IgnorePointer(child: Container(color: bg, child: Center(child: CircularProgressIndicator(color: fg))))),
           if (_showUi) _topBar(context, fg, bg),
-          if (_showUi || (_ra && player.playing)) _bottomBar(context, fg, bg, total, player),
+          if (_showUi) _bottomBar(context, fg, bg, total, player),
+          // Reading along: only a small pause button, so the text stays visible.
+          if (!_showUi && _ra && player.playing && _selection == null)
+            Positioned(
+              right: view.right + 8,
+              bottom: view.bottom + 8,
+              child: IconButton(
+                tooltip: 'Pause',
+                icon: Icon(Icons.pause_rounded, color: fg),
+                style: IconButton.styleFrom(backgroundColor: bg.withValues(alpha: .85), side: BorderSide(color: fg.withValues(alpha: .2))),
+                onPressed: _togglePlay,
+              ),
+            ),
           if (_selection != null) _selectionBar(context),
         ]),
     );
@@ -719,87 +744,110 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
   }
 
   Widget _topBar(BuildContext context, Color fg, Color bg) {
+    final chapter = _tocTitle(_pkg!.spine[_spine].href);
     return Positioned(
       top: 0, left: 0, right: 0,
       child: Material(
-        color: bg.withValues(alpha: .96),
+        color: bg.withValues(alpha: .97),
         elevation: 2,
         child: SafeArea(
           bottom: false,
-          child: Row(children: [
-            IconButton(icon: Icon(Icons.arrow_back_rounded, color: fg), onPressed: () => context.pop()),
-            Expanded(child: Text(_book!.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: fg, fontWeight: FontWeight.w600))),
-            IconButton(icon: Icon(Icons.bookmark_add_rounded, color: fg), onPressed: _addBookmark),
-            IconButton(icon: Icon(Icons.format_list_bulleted_rounded, color: fg), onPressed: _openNavigation),
-            IconButton(icon: Icon(Icons.settings_rounded, color: fg), tooltip: 'Reading settings', onPressed: _openSettings),
-            // Read-aloud is a toggle here; the switch button leaves for the audiobook.
-            if (_book!.hasReadaloud)
-              IconButton(
-                icon: Icon(Icons.record_voice_over_rounded, color: fg),
-                tooltip: _ra ? 'Stop read aloud' : 'Read aloud',
-                style: IconButton.styleFrom(backgroundColor: _ra ? fg.withValues(alpha: .24) : null),
-                onPressed: _toggleReadaloud,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+            child: Row(children: [
+              IconButton(icon: Icon(Icons.arrow_back_rounded, color: fg), tooltip: 'Back', onPressed: () => context.pop()),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  Text(_book!.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: fg, fontWeight: FontWeight.w600)),
+                  if (chapter != null)
+                    Text(chapter, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: fg.withValues(alpha: .65), fontSize: 12)),
+                ]),
               ),
-            FormatSwitchButton(book: _book!, from: BookFormat.ebook, color: fg),
-            const SizedBox(width: 4),
-          ]),
+              FormatSwitchButton(book: _book!, from: BookFormat.ebook, color: fg),
+            ]),
+          ),
         ),
       ),
     );
   }
 
+  /// One labelled button in the bottom bar.
+  Widget _action(IconData icon, String label, Color fg, VoidCallback onTap, {bool active = false}) => Expanded(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: onTap,
+          child: Ink(
+            decoration: BoxDecoration(color: active ? fg.withValues(alpha: .12) : null, borderRadius: BorderRadius.circular(16)),
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Icon(icon, color: fg),
+              const SizedBox(height: 2),
+              Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: fg, fontSize: 11)),
+            ]),
+          ),
+        ),
+      );
+
   Widget _bottomBar(BuildContext context, Color fg, Color bg, double total, PlayerState player) {
     final ctl = ref.read(playerProvider.notifier);
-    final prefsLocked = ref.watch(prefsProvider).lockSeek;
+    final prefs = ref.watch(prefsProvider);
     final mine = player.book?.uuid == widget.uuid && player.format == BookFormat.readaloud;
+    var where = '${((_drag ?? total) * 100).round()}%';
+    if (!prefs.scroll && _drag == null) where += '  ·  page ${_page + 1} of $_pages in chapter';
     return Positioned(
       bottom: 0, left: 0, right: 0,
       child: Material(
-        color: bg.withValues(alpha: .96),
-        elevation: 2,
+        color: bg.withValues(alpha: .97),
+        elevation: 8,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
         child: SafeArea(
           top: false,
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            if (_showUi)
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(8, 10, 8, 6),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text(where, style: TextStyle(color: fg.withValues(alpha: .75), fontSize: 12)),
+              Slider(
+                value: (_drag ?? total).clamp(0.0, 1.0),
+                activeColor: fg,
+                inactiveColor: fg.withValues(alpha: .2),
+                onChanged: prefs.lockSeek ? null : (v) => setState(() => _drag = v),
+                onChangeEnd: (v) {
+                  final r = _pkg!.locateTotal(v);
+                  _drag = null;
+                  _follow = false;
+                  _gotoSpine(r.$1, {'progression': r.$2});
+                },
+              ),
+              if (_ra)
+                Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+                  if (mine)
+                    TextButton(
+                      onPressed: () => showModalBottomSheet(context: context, builder: (_) => const SpeedSheet()),
+                      child: Text('${player.speed.toStringAsFixed(2)}\u00d7', style: TextStyle(color: fg)),
+                    ),
+                  SkipButton(forward: false, seconds: prefs.skipBackSeconds, color: fg, onPressed: mine ? ctl.skipBack : null),
+                  IconButton(
+                    iconSize: 44,
+                    icon: Icon(mine && player.playing ? Icons.pause_circle_filled_rounded : Icons.play_circle_filled_rounded, color: fg),
+                    onPressed: _togglePlay,
+                  ),
+                  SkipButton(forward: true, seconds: prefs.skipForwardSeconds, color: fg, onPressed: mine ? ctl.skipForward : null),
+                  if (mine)
+                    PopupMenuButton<int>(
+                      icon: Icon(Icons.bedtime_rounded, color: fg),
+                      tooltip: player.sleepLeft != null ? fmtDuration(player.sleepLeft!) : 'Sleep timer',
+                      onSelected: (m) => ctl.setSleepTimer(m == 0 ? null : Duration(minutes: m)),
+                      itemBuilder: (_) => [const PopupMenuItem(value: 0, child: Text('Off')), for (final m in [5, 10, 15, 30, 45, 60]) PopupMenuItem(value: m, child: Text('$m min'))],
+                    ),
+                ]),
               Row(children: [
-                const SizedBox(width: 16),
-                Text('${((_drag ?? total) * 100).round()}%', style: TextStyle(color: fg)),
-                Expanded(
-                  child: Slider(
-                    value: (_drag ?? total).clamp(0.0, 1.0),
-                    onChanged: prefsLocked ? null : (v) => setState(() => _drag = v),
-                    onChangeEnd: (v) {
-                      final r = _pkg!.locateTotal(v);
-                      _drag = null;
-                      _follow = false;
-                      _gotoSpine(r.$1, {'progression': r.$2});
-                    },
-                  ),
-                ),
+                _action(Icons.format_list_bulleted_rounded, 'Contents', fg, _openNavigation),
+                _action(Icons.bookmark_add_rounded, 'Bookmark', fg, _addBookmark),
+                if (_book!.hasReadaloud) _action(Icons.record_voice_over_rounded, 'Read aloud', fg, _toggleReadaloud, active: _ra),
+                _action(Icons.text_fields_rounded, 'Display', fg, _openSettings),
               ]),
-            if (_ra)
-              Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-                SkipButton(forward: false, seconds: ref.watch(prefsProvider).skipBackSeconds, color: fg, onPressed: mine ? ctl.skipBack : null),
-                IconButton(
-                  iconSize: 40,
-                  icon: Icon(mine && player.playing ? Icons.pause_circle_filled_rounded : Icons.play_circle_filled_rounded, color: fg),
-                  onPressed: _togglePlay,
-                ),
-                SkipButton(forward: true, seconds: ref.watch(prefsProvider).skipForwardSeconds, color: fg, onPressed: mine ? ctl.skipForward : null),
-                if (mine)
-                  GestureDetector(
-                    onTap: () => showModalBottomSheet(context: context, builder: (_) => const SpeedSheet()),
-                    child: Padding(padding: const EdgeInsets.all(8), child: Text('${player.speed.toStringAsFixed(2)}\u00d7', style: TextStyle(color: fg))),
-                  ),
-                if (mine)
-                  PopupMenuButton<int>(
-                    icon: Icon(Icons.bedtime_rounded, color: fg),
-                    tooltip: player.sleepLeft != null ? fmtDuration(player.sleepLeft!) : 'Sleep timer',
-                    onSelected: (m) => ctl.setSleepTimer(m == 0 ? null : Duration(minutes: m)),
-                    itemBuilder: (_) => [const PopupMenuItem(value: 0, child: Text('Off')), for (final m in [5, 10, 15, 30, 45, 60]) PopupMenuItem(value: m, child: Text('$m min'))],
-                  ),
-              ]),
-          ]),
+            ]),
+          ),
         ),
       ),
     );

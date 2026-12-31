@@ -105,6 +105,9 @@ class Preferences {
   /// being read, the other shelves live in the side menu.
   final bool homeShowAll;
 
+  /// What a long press on a book opens: 'ebook' | 'audiobook'. Double tap opens the other.
+  final String longPressOpens;
+
   const Preferences({
     this.darkMode = 'auto',
     this.dynamicColor = true,
@@ -130,10 +133,10 @@ class Preferences {
     this.textIndent = 0,
     this.alignment = 'justify',
     this.hyphenation = true,
-    this.marginTop = 22,
-    this.marginBottom = 22,
-    this.marginLeft = 22,
-    this.marginRight = 22,
+    this.marginTop = 12,
+    this.marginBottom = 12,
+    this.marginLeft = 16,
+    this.marginRight = 16,
     this.gapPercent = 0,
     this.columns = 'auto',
     this.maxColumns = 2,
@@ -184,6 +187,7 @@ class Preferences {
     this.timeAtSpeed = false,
     this.openLastBookMode = 'last',
     this.homeShowAll = false,
+    this.longPressOpens = 'ebook',
   });
 
   static const defaultThemes = [
@@ -379,6 +383,7 @@ class Preferences {
     bool? timeAtSpeed,
     String? openLastBookMode,
     bool? homeShowAll,
+    String? longPressOpens,
   }) =>
       Preferences(
         darkMode: darkMode ?? this.darkMode,
@@ -459,6 +464,7 @@ class Preferences {
         timeAtSpeed: timeAtSpeed ?? this.timeAtSpeed,
         openLastBookMode: openLastBookMode ?? this.openLastBookMode,
         homeShowAll: homeShowAll ?? this.homeShowAll,
+        longPressOpens: longPressOpens ?? this.longPressOpens,
       );
 
   Map<String, dynamic> toJson() => {
@@ -542,9 +548,15 @@ class Preferences {
         'timeAtSpeed': timeAtSpeed,
         'openLastBookMode': openLastBookMode,
         'homeShowAll': homeShowAll,
+        'longPressOpens': longPressOpens,
       };
 
-  factory Preferences.fromJson(Map<String, dynamic> j) {
+  factory Preferences.fromJson(Map<String, dynamic> stored) {
+    final j = Map<String, dynamic>.of(stored);
+    // 22px all round was the old default (the slider moves in steps of 4, so it
+    // was never picked by hand): move those installs to the tighter margins.
+    const margins = ['marginTop', 'marginBottom', 'marginLeft', 'marginRight'];
+    if (margins.every((k) => j[k] == 22)) margins.forEach(j.remove);
     const d = Preferences();
     // Older versions stored one font name, and margins as multipliers of 22px.
     final legacyFont = j['fontFamily'] as String?;
@@ -633,6 +645,7 @@ class Preferences {
       timeAtSpeed: j['timeAtSpeed'] ?? d.timeAtSpeed,
       openLastBookMode: j['openLastBookMode'] ?? d.openLastBookMode,
       homeShowAll: j['homeShowAll'] ?? d.homeShowAll,
+      longPressOpens: j['longPressOpens'] ?? d.longPressOpens,
     );
   }
 }

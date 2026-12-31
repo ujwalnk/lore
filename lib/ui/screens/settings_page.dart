@@ -154,6 +154,25 @@ class SettingsPage extends ConsumerWidget {
                 value: prefs.homeShowAll,
                 onChanged: (v) => set((x) => x.copyWith(homeShowAll: v)),
               ),
+              ListTile(
+                contentPadding: _tilePad,
+                title: const Text('Long press on a book opens'),
+                subtitle: Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    SegmentedButton<String>(
+                      segments: const [
+                        ButtonSegment(value: 'ebook', label: Text('Ebook')),
+                        ButtonSegment(value: 'audiobook', label: Text('Audiobook')),
+                      ],
+                      selected: {prefs.longPressOpens},
+                      onSelectionChanged: (s) => set((x) => x.copyWith(longPressOpens: s.first)),
+                    ),
+                    const SizedBox(height: 6),
+                    Text('Double tap opens the ${prefs.longPressOpens == 'ebook' ? 'audiobook' : 'ebook'}'),
+                  ]),
+                ),
+              ),
             ]),
 
             // ---------------------------------------------------------- playback

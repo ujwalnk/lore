@@ -28,7 +28,7 @@ case "${1:-}" in
 esac
 
 # ===== PROJECT PROFILE - the only part that changes between projects =====
-INCLUDE_DIRS=(lib assets test)
+INCLUDE_DIRS=(lib assets test android/app/src/main/kotlin android/app/src/main/res)
 INCLUDE_FILES=(pubspec.yaml pubspec.lock analysis_options.yaml CLAUDE.md README.md .gitignore android/app/build.gradle.kts android/app/src/main/AndroidManifest.xml)
 # Files that contain secret values. Sent as redacted "<name>.stub" copies, e.g. (config/app.toml)
 STUB_FILES=()
