@@ -4,6 +4,12 @@
 #   ./make_context.sh          build the zip in the project root
 #   ./make_context.sh --list   show what would go in, build nothing
 #
+# When the zip is built, its absolute path is copied to the clipboard with pbcopy (macOS), so you
+# can paste it straight into the upload dialog. Without pbcopy the path is just printed.
+#
+# CLAUDE.md line 1 holds "<!-- sync-timestamp: N (...) -->": the order stamp that update zips are
+# checked against. It is shown in PROJECT_TREE.txt; keep CLAUDE.md in INCLUDE_FILES.
+#
 # Never included: secrets, env files, keys, caches, build output, .git.
 # Config files that hold secrets go in STUB_FILES: they are added as "<name>.stub" with every
 # secret value replaced by "<redacted>". Your real files are never touched.
@@ -22,8 +28,8 @@ case "${1:-}" in
 esac
 
 # ===== PROJECT PROFILE - the only part that changes between projects =====
-INCLUDE_DIRS=(lib assets test tool)
-INCLUDE_FILES=(pubspec.yaml pubspec.lock analysis_options.yaml CLAUDE.md README.md .gitignore android/app/build.gradle android/app/build.gradle.kts android/app/src/main/AndroidManifest.xml ios/Runner/Info.plist)
+INCLUDE_DIRS=(lib assets test)
+INCLUDE_FILES=(pubspec.yaml pubspec.lock analysis_options.yaml CLAUDE.md README.md .gitignore android/app/build.gradle.kts android/app/src/main/AndroidManifest.xml)
 # Files that contain secret values. Sent as redacted "<name>.stub" copies, e.g. (config/app.toml)
 STUB_FILES=()
 # Extra regex (grep -E) for values that must never leave this machine. Leave "" if none.
@@ -41,6 +47,12 @@ command -v perl >/dev/null 2>&1 || { echo "'perl' is not installed" >&2; exit 1;
 STAGE="$(mktemp -d)"
 LIST="$(mktemp)"
 trap 'rm -rf "$STAGE" "$LIST"' EXIT
+
+# The sync timestamp N from line "<!-- sync-timestamp: N (...) -->" of a file (empty if none).
+read_stamp() {
+  [ -f "$1" ] || return 0
+  sed -n 's/^<!-- sync-timestamp:[[:space:]]*\([0-9][0-9]*\).*-->[[:space:]]*$/\1/p' "$1" | head -n 1 || true
+}
 
 is_stub() {
   local f="$1" s
@@ -121,8 +133,10 @@ if [ -n "$LEAKS" ]; then
 fi
 
 # 5. A tree file shows the structure at a glance and which commit the zip was built from.
+SYNC_TS="$(read_stamp "$ROOT/CLAUDE.md")"
 {
   echo "# Built: $(date '+%Y-%m-%d %H:%M')"
+  echo "# Sync timestamp (CLAUDE.md): ${SYNC_TS:-none yet}"
   if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     DIRTY=""; [ -n "$(git status --short)" ] && DIRTY=" (uncommitted changes present)"
     echo "# Git commit: $(git rev-parse --short HEAD 2>/dev/null || echo none)$DIRTY"
@@ -143,3 +157,14 @@ if [ "${#STUBBED[@]}" -gt 0 ]; then
   echo "Open them once and check no secret remains before you upload the zip."
 fi
 echo "Tip: add $OUT to .gitignore so it never shows up as an uncommitted change."
+
+# 7. Put the zip's path on the clipboard (macOS pbcopy).
+if command -v pbcopy >/dev/null 2>&1; then
+  printf '%s' "$ROOT/$OUT" | pbcopy
+  echo "Path copied to the clipboard: $ROOT/$OUT"
+else
+  echo "pbcopy not found - path not copied: $ROOT/$OUT"
+fi
+if [ -z "$SYNC_TS" ]; then
+  echo "Note: CLAUDE.md has no sync-timestamp line yet; the first update zip will add one."
+fi
