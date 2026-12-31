@@ -10,9 +10,10 @@ import '../providers/providers.dart';
 class NavigationSheet extends ConsumerStatefulWidget {
   final String bookUuid;
   final List<TocItem> toc;
+  final int current; // index in [toc] of the chapter being read, -1 if none
   final void Function(String href) onGoToHref;
   final void Function(BookLocator) onGoToLocator;
-  const NavigationSheet({super.key, required this.bookUuid, required this.toc, required this.onGoToHref, required this.onGoToLocator});
+  const NavigationSheet({super.key, required this.bookUuid, required this.toc, this.current = -1, required this.onGoToHref, required this.onGoToLocator});
   @override
   ConsumerState<NavigationSheet> createState() => _NavigationSheetState();
 }
@@ -49,14 +50,25 @@ class _NavigationSheetState extends ConsumerState<NavigationSheet> {
             child: TabBarView(children: [
               widget.toc.isEmpty
                   ? const Center(child: Text('No table of contents'))
-                  : ListView(children: [
-                      for (final t in widget.toc)
-                        ListTile(
+                  : ListView.builder(
+                      controller: ScrollController(initialScrollOffset: (widget.current - 2).clamp(0, widget.toc.length) * 64.0),
+                      itemExtent: 64,
+                      itemCount: widget.toc.length,
+                      itemBuilder: (context, i) {
+                        final t = widget.toc[i];
+                        final here = i == widget.current;
+                        final scheme = Theme.of(context).colorScheme;
+                        return ListTile(
+                          selected: here,
+                          selectedTileColor: scheme.primaryContainer,
+                          selectedColor: scheme.onPrimaryContainer,
                           contentPadding: EdgeInsets.only(left: 16.0 + 16 * t.level, right: 16),
-                          title: Text(t.title),
+                          title: Text(t.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: here ? const TextStyle(fontWeight: FontWeight.w700) : null),
+                          trailing: here ? const Icon(Icons.bookmark_rounded) : null,
                           onTap: () { Navigator.pop(context); widget.onGoToHref(t.href); },
-                        ),
-                    ]),
+                        );
+                      },
+                    ),
               bookmarks.isEmpty
                   ? const Center(child: Text('No bookmarks yet'))
                   : ListView(children: [

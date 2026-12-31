@@ -98,6 +98,8 @@ class Preferences {
   final int skipBackSeconds;
   final int skipForwardSeconds;
   final bool openLastBook;
+  final bool lockSeek; // ignore drag / long-press seeking
+  final bool timeAtSpeed; // audiobook times adjusted for playback speed
   final String openLastBookMode; // 'ebook' | 'audiobook' | 'last'
   /// true: every shelf on the home screen. false: home shows only the books
   /// being read, the other shelves live in the side menu.
@@ -178,6 +180,8 @@ class Preferences {
     this.skipBackSeconds = 15,
     this.skipForwardSeconds = 15,
     this.openLastBook = false,
+    this.lockSeek = false,
+    this.timeAtSpeed = false,
     this.openLastBookMode = 'last',
     this.homeShowAll = false,
   });
@@ -371,6 +375,8 @@ class Preferences {
     int? skipBackSeconds,
     int? skipForwardSeconds,
     bool? openLastBook,
+    bool? lockSeek,
+    bool? timeAtSpeed,
     String? openLastBookMode,
     bool? homeShowAll,
   }) =>
@@ -449,6 +455,8 @@ class Preferences {
         skipBackSeconds: skipBackSeconds ?? this.skipBackSeconds,
         skipForwardSeconds: skipForwardSeconds ?? this.skipForwardSeconds,
         openLastBook: openLastBook ?? this.openLastBook,
+        lockSeek: lockSeek ?? this.lockSeek,
+        timeAtSpeed: timeAtSpeed ?? this.timeAtSpeed,
         openLastBookMode: openLastBookMode ?? this.openLastBookMode,
         homeShowAll: homeShowAll ?? this.homeShowAll,
       );
@@ -530,6 +538,8 @@ class Preferences {
         'skipBackSeconds': skipBackSeconds,
         'skipForwardSeconds': skipForwardSeconds,
         'openLastBook': openLastBook,
+        'lockSeek': lockSeek,
+        'timeAtSpeed': timeAtSpeed,
         'openLastBookMode': openLastBookMode,
         'homeShowAll': homeShowAll,
       };
@@ -619,6 +629,8 @@ class Preferences {
       skipBackSeconds: ((j['skipBackSeconds'] ?? d.skipBackSeconds) as num).toInt(),
       skipForwardSeconds: ((j['skipForwardSeconds'] ?? d.skipForwardSeconds) as num).toInt(),
       openLastBook: j['openLastBook'] ?? d.openLastBook,
+      lockSeek: j['lockSeek'] ?? d.lockSeek,
+      timeAtSpeed: j['timeAtSpeed'] ?? d.timeAtSpeed,
       openLastBookMode: j['openLastBookMode'] ?? d.openLastBookMode,
       homeShowAll: j['homeShowAll'] ?? d.homeShowAll,
     );

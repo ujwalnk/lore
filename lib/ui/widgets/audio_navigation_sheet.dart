@@ -52,19 +52,25 @@ class _AudioNavigationSheetState extends ConsumerState<AudioNavigationSheet> {
     final total = ctl.overallDuration;
     final current = ctl.chapterIndexAt(ctl.overallPosition);
     final chapters = st.chapters;
+    final atSpeed = ref.watch(prefsProvider.select((p) => p.timeAtSpeed));
+    String time(Duration d) => fmtDuration(atSpeed ? d * (1 / st.speed) : d);
 
     final chapterList = chapters.isEmpty
         ? const Center(child: Text('No chapters'))
         : ListView.builder(
-            controller: ScrollController(initialScrollOffset: (current - 2).clamp(0, chapters.length) * 56.0),
+            controller: ScrollController(initialScrollOffset: (current - 2).clamp(0, chapters.length) * 72.0),
+            itemExtent: 72,
             itemCount: chapters.length,
             itemBuilder: (_, i) {
               final c = chapters[i];
               final end = i + 1 < chapters.length ? chapters[i + 1].start : total;
               return ListTile(
                 selected: i == current,
-                title: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                subtitle: Text('${fmtDuration(c.start)} · ${fmtDuration(end - c.start)}'),
+                selectedTileColor: theme.colorScheme.primaryContainer,
+                selectedColor: theme.colorScheme.onPrimaryContainer,
+                leading: i == current ? const Icon(Icons.play_arrow_rounded) : const SizedBox(width: 24),
+                title: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: i == current ? const TextStyle(fontWeight: FontWeight.w700) : null),
+                subtitle: Text('${time(c.start)} · ${time(end - c.start)}'),
                 trailing: c.source == ChapterSource.track ? null : Icon(Icons.menu_book_rounded, size: 18, color: theme.hintColor),
                 onTap: () {
                   ctl.seekOverall(c.start);

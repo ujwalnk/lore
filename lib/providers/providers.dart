@@ -221,6 +221,27 @@ class PositionService {
     _timers[book.uuid] = Timer(const Duration(seconds: 3), flush);
   }
 
+  /// Ask the server for [book]'s position and keep it if it is newer than ours.
+  /// Returns it only in that case; offline or slow servers return null.
+  Future<TimestampedLocator?> pull(Book book) async {
+    try {
+      final api = await ref.read(serversProvider.notifier).api(book.serverUuid);
+      final j = await api.getPosition(book.uuid).timeout(const Duration(seconds: 4));
+      if (j == null || j['locator'] == null) return null;
+      final remote = TimestampedLocator(
+          BookLocator((j['locator'] as Map).cast<String, dynamic>()), (j['timestamp'] as num?)?.toInt() ?? 0);
+      final db = ref.read(dbProvider);
+      final local = await db.position(book.uuid);
+      if (local != null && local.timestamp >= remote.timestamp) return null;
+      await db.savePosition(book.uuid, remote.locator, remote.timestamp, synced: true);
+      ref.read(libraryProvider.notifier).setPosition(book.uuid, remote);
+      return remote;
+    } catch (e) {
+      log.w('position pull failed for ${book.uuid}: $e');
+      return null;
+    }
+  }
+
   Future<void> flush() async {
     final db = ref.read(dbProvider);
     for (final r in await db.unsyncedPositions()) {
@@ -232,6 +253,11 @@ class PositionService {
         await api.updatePosition(uuid, (jsonDecode(r['locator'] as String) as Map).cast(), r['timestamp'] as int);
         await db.markPositionSynced(uuid, r['timestamp'] as int);
       } catch (e) {
+        // 409: the server already holds a newer position, so stop retrying.
+        if (e is DioException && e.response?.statusCode == 409) {
+          await db.markPositionSynced(uuid, r['timestamp'] as int);
+          continue;
+        }
         log.w('position sync failed for $uuid: $e');
       }
     }

@@ -121,6 +121,17 @@ function firstVisible(){
   }
   return null;
 }
+// Position in [ids] of the last anchor at or before the current view.
+ST.lastAnchor = function(ids){
+  var best = 0;
+  for (var i = 0; i < ids.length; i++) {
+    var el = ids[i] ? (document.getElementById(ids[i]) || document.getElementsByName(ids[i])[0]) : null;
+    if (!el) continue;
+    var r = el.getBoundingClientRect();
+    if (cfg.scroll ? r.top <= H() * 0.4 : r.left < W()) best = i;
+  }
+  return best;
+};
 function report(){
   clearTimeout(repTimer);
   repTimer = setTimeout(function(){
@@ -489,7 +500,9 @@ document.addEventListener('touchend', function(e){
 // ---- scroll mode: pull past the end of a chapter into the next one (and back).
 // The text is dragged with rubber-band resistance, a pill shows what happens
 // on release, and the phone ticks once when the pull is long enough.
-var OV_PULL = 150;          // finger travel (px) needed to commit
+var OV_NEXT = 40, OV_PREV = 90; // finger travel (px) needed to commit
+var OV_EDGE = 40;           // touches starting this close to the bottom are system gestures
+function ovNeed(dir){ return dir > 0 ? OV_NEXT : OV_PREV; }
 var ov = {dir: 0, base: 0, pull: 0, armed: false, active: false, el: null, moved: false};
 function ovColor(){ try { return getComputedStyle(document.body).color || '#888'; } catch(e) { return '#888'; } }
 function ovEl(){
@@ -509,7 +522,7 @@ function ovRender(pull, armed, dir){
   var el = ovEl(), pill = el.firstChild, c = ovColor();
   var has = dir > 0 ? cfg.hasNext : cfg.hasPrev;
   var title = dir > 0 ? cfg.nextTitle : cfg.prevTitle;
-  var prog = Math.min(1, pull / OV_PULL);
+  var prog = Math.min(1, pull / ovNeed(dir));
   var label;
   if (!has) label = dir > 0 ? 'End of book' : 'Start of book';
   else if (armed) label = 'Release for ' + (dir > 0 ? 'next' : 'previous') + ' chapter';
@@ -539,16 +552,17 @@ function ovReset(){
   if (ov.el) { ov.el.style.transition = 'opacity .2s'; ov.el.style.opacity = '0'; }
   ov.dir = 0; ov.pull = 0; ov.armed = false; ov.active = false; ov.moved = false;
 }
-function atBottom(){ return window.scrollY >= scrollMax() - 1; }
+function atBottom(){ return window.scrollY >= scrollMax() - 4; }
 function atTop(){ return window.scrollY <= 0; }
 document.addEventListener('touchstart', function(e){
   if (!cfg.scroll || e.touches.length !== 1) return;
+  ov.skip = e.touches[0].clientY > H() - OV_EDGE;
   ov.dir = 0; ov.pull = 0; ov.armed = false; ov.active = false; ov.base = e.touches[0].clientY;
   document.body.style.transition = 'none';
   if (ov.el) ov.el.style.transition = 'none';
 }, {passive: true});
 document.addEventListener('touchmove', function(e){
-  if (!cfg.scroll || e.touches.length !== 1) return;
+  if (!cfg.scroll || ov.skip || e.touches.length !== 1) return;
   var s = window.getSelection(); if (s && !s.isCollapsed) return;
   var y = e.touches[0].clientY;
   if (!ov.active) {
@@ -566,7 +580,7 @@ document.addEventListener('touchmove', function(e){
   // No chapter on that side: much heavier resistance, nothing to commit.
   var pull = has ? raw : raw * 0.35;
   ov.pull = pull; ov.moved = true;
-  var armed = has && pull >= OV_PULL;
+  var armed = has && pull >= ovNeed(ov.dir);
   if (armed !== ov.armed) { ov.armed = armed; call('haptic', armed ? 'armed' : 'disarmed'); }
   ovApply(ov.dir > 0 ? -rubber(pull) : rubber(pull), false);
   ovRender(pull, armed, ov.dir);

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
@@ -85,6 +86,11 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
   late final PlayerController _player;
   late final PositionService _positions;
 
+  /// The first progress report only echoes the restored page; saving it would
+  /// stamp an old position as new and overwrite another device's.
+  bool _skipSave = true;
+  Timer? _styleTimer;
+
   @override
   void initState() {
     super.initState();
@@ -102,6 +108,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
     WidgetsBinding.instance.removeObserver(this);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     WakelockPlus.disable();
+    _styleTimer?.cancel();
     _server?.close();
     if (_ra) _player.pauseReadaloudOf(widget.uuid);
     _positions.flush();
@@ -111,6 +118,21 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
   @override
   void didChangeMetrics() {
     // Orientation / size change -> let the JS relayout (it listens to resize).
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) _positions.flush();
+    if (state == AppLifecycleState.resumed) _pullAndJump();
+  }
+
+  Future<void> _pullAndJump() async {
+    final book = _book;
+    if (book == null || _pkg == null || ref.read(playerProvider).playing) return;
+    final remote = await _positions.pull(book);
+    if (!mounted || remote == null) return;
+    _skipSave = true;
+    _goto(remote.locator);
   }
 
   Future<void> _init() async {
@@ -130,6 +152,9 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
       final db = ref.read(dbProvider);
       _highlights = await db.highlights(book.uuid);
       _bookmarks = await db.bookmarks(book.uuid);
+
+      await _positions.pull(book);
+      if (!mounted) return;
 
       var idx = 0;
       Map<String, dynamic>? target;
@@ -373,7 +398,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
     });
     // Long press on a sentence while reading aloud: move the narration there.
     c.addJavaScriptHandler(handlerName: 'seekFragment', callback: (args) async {
-      if (!_ra || _book == null) return;
+      if (!_ra || _book == null || ref.read(prefsProvider).lockSeek) return;
       final id = (args.first as Map)['id'] as String;
       final clip = _pkg!.clipFor(_pkg!.spine[_spine].href, id);
       if (clip == null) return;
@@ -406,7 +431,11 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
       totalProgression: pkg.totalProgression(_spine, progression),
       fragments: fragment == null ? null : [fragment],
     );
-    ref.read(positionServiceProvider).save(book, loc);
+    if (_skipSave) {
+      _skipSave = false;
+    } else {
+      ref.read(positionServiceProvider).save(book, loc);
+    }
     if (mounted && _drag == null) setState(() {});
   }
 
@@ -580,7 +609,10 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
     final fg = parseHex(theme.foreground);
 
     // React to preference changes and read-aloud clip changes.
-    ref.listen<Preferences>(prefsProvider, (a, b) => _applyStyle());
+    ref.listen<Preferences>(prefsProvider, (a, b) {
+      _styleTimer?.cancel();
+      _styleTimer = Timer(const Duration(milliseconds: 120), _applyStyle);
+    });
     ref.listen<MediaClip?>(playerProvider.select((s) => s.clip), (a, b) => _onClip(b));
 
     if (_error != null) {
@@ -699,7 +731,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
             Expanded(child: Text(_book!.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: fg, fontWeight: FontWeight.w600))),
             IconButton(icon: Icon(Icons.bookmark_add_rounded, color: fg), onPressed: _addBookmark),
             IconButton(icon: Icon(Icons.format_list_bulleted_rounded, color: fg), onPressed: _openNavigation),
-            IconButton(icon: Icon(Icons.text_fields_rounded, color: fg), onPressed: _openSettings),
+            IconButton(icon: Icon(Icons.settings_rounded, color: fg), tooltip: 'Reading settings', onPressed: _openSettings),
             // Read-aloud is a toggle here; the switch button leaves for the audiobook.
             if (_book!.hasReadaloud)
               IconButton(
@@ -718,6 +750,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
 
   Widget _bottomBar(BuildContext context, Color fg, Color bg, double total, PlayerState player) {
     final ctl = ref.read(playerProvider.notifier);
+    final prefsLocked = ref.watch(prefsProvider).lockSeek;
     final mine = player.book?.uuid == widget.uuid && player.format == BookFormat.readaloud;
     return Positioned(
       bottom: 0, left: 0, right: 0,
@@ -734,7 +767,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
                 Expanded(
                   child: Slider(
                     value: (_drag ?? total).clamp(0.0, 1.0),
-                    onChanged: (v) => setState(() => _drag = v),
+                    onChanged: prefsLocked ? null : (v) => setState(() => _drag = v),
                     onChangeEnd: (v) {
                       final r = _pkg!.locateTotal(v);
                       _drag = null;
@@ -801,16 +834,43 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
   }
 
   void _openSettings() {
-    showModalBottomSheet(context: context, isScrollControlled: true, builder: (_) => ReadingSettingsSheet(hasReadaloud: _hasRaPkg));
+    showDialog<void>(context: context, barrierColor: Colors.black26, builder: (_) => ReadingSettingsSheet(hasReadaloud: _hasRaPkg));
   }
 
-  void _openNavigation() {
+  /// Index of the TOC entry being read. Several entries can share one file, so
+  /// the page is asked which of their anchors it has passed.
+  Future<int> _currentTocIndex() async {
+    final toc = _pkg!.toc;
+    var best = -1, bestSpine = -1;
+    final here = <int>[];
+    for (var i = 0; i < toc.length; i++) {
+      final s = _pkg!.spineIndexOf(toc[i].path);
+      if (s < 0 || s > _spine) continue;
+      if (s == _spine) here.add(i);
+      if (s > bestSpine) {
+        best = i;
+        bestSpine = s;
+      } else if (s == bestSpine && s < _spine) {
+        best = i;
+      }
+    }
+    if (here.length < 2) return best;
+    final ids = [for (final i in here) toc[i].fragment ?? ''];
+    final n = await _web?.evaluateJavascript(source: 'ST.lastAnchor(${jsonEncode(ids)})');
+    final k = n is num ? n.toInt() : 0;
+    return here[k.clamp(0, here.length - 1)];
+  }
+
+  Future<void> _openNavigation() async {
+    final current = await _currentTocIndex();
+    if (!mounted) return;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       builder: (_) => NavigationSheet(
         bookUuid: _book!.uuid,
         toc: _pkg!.toc,
+        current: current,
         onGoToHref: (href) {
           final path = href.split('#').first;
           final i = _pkg!.spineIndexOf(path);

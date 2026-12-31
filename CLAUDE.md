@@ -1,3 +1,4 @@
+<!-- sync-timestamp: 1798740186 (2026-12-31T18:03:06Z) -->
 # Lore (Storyteller Flutter client): repo context
 
 Flutter rewrite of the Storyteller mobile app (original: React Native / Expo, `applications/mobile`).
@@ -44,6 +45,8 @@ README setup mentions `flutter create --platforms=android,ios --org app.storytel
 - **Auth**: browser login via `flutter_web_auth_2` (`storyteller://` callback) or QR device-code login (`mobile_scanner`). Tokens live in secure storage under `server.<uuid>.token`; server rows in SQLite. Multiple servers supported; `ServersNotifier.api(serverUuid)` builds an authenticated client.
 - **Library**: `LibraryNotifier.reload()` reads cached books from SQLite; `refresh()` re-fetches from servers and replaces per-server rows. Offline-first.
 - **Positions**: saved locally with a `synced` flag, pushed to the server by `PositionService` (offline queue, `flush()`). Only `progression` / `totalProgression` / fragments are synced, not Readium's exact `position` numbers.
+- **Position pull**: `PositionService.pull` fetches the server position when the reader / listen screen opens or resumes; the newer timestamp wins. The reader does not save its first (restore) progress report.
+- **Seek lock and times**: `lockSeek` disables slider and long-press seeking; `timeAtSpeed` divides audiobook times by the speed.
 - **Downloads**: state `NONE | DOWNLOADING | PAUSED | EXTRACTING | DOWNLOADED | ERROR`. Partial zip is kept on drop/pause and continued via `Range`; an HTTP error discards it; extraction or disk errors restart. Progress falls back to bytes received when the server gives no size.
 - **Reader**: EPUB extracted to disk, served by `LocalServer`, rendered in an InAppWebView with injected JS. Paginated or scroll, 1/2 columns, themes (Day/Sepia/Night/custom), fonts (default Literata; Bookerly, OpenDyslexic, custom). Chapter title and progress are drawn by Flutter in the margins so they never affect pagination. Readaloud highlights follow SMIL clips; audio is prepared in the background and the reader works without it.
 - **Audio**: one shared `AudioPlayer` (owned by `LoreAudioHandler`) for audiobook and readaloud. Switching audiobook to ebook saves the audio position first so the reader opens at the matching place; coming from audiobook carries only overall progress.

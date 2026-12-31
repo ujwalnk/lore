@@ -179,6 +179,18 @@ class SettingsPage extends ConsumerWidget {
                 subtitle: _SecondsControl(value: prefs.skipForwardSeconds, onChanged: (v) => set((x) => x.copyWith(skipForwardSeconds: v))),
               ),
               SwitchListTile(
+                title: const Text('Lock seeking'),
+                subtitle: const Text('Ignore dragging the progress bar and long-press to seek'),
+                value: prefs.lockSeek,
+                onChanged: (v) => set((x) => x.copyWith(lockSeek: v)),
+              ),
+              SwitchListTile(
+                title: const Text('Show times at current speed'),
+                subtitle: const Text('Off: original audiobook length'),
+                value: prefs.timeAtSpeed,
+                onChanged: (v) => set((x) => x.copyWith(timeAtSpeed: v)),
+              ),
+              SwitchListTile(
                 contentPadding: _tilePad,
                 title: const Text('Automatic rewind'),
                 value: prefs.rewindEnabled,

@@ -209,6 +209,20 @@ class PlayerController extends Notifier<PlayerState> {
 
   Future<void> _openChain = Future.value();
 
+  /// Timestamp of the saved position the loaded audiobook is based on.
+  int _knownTs = 0;
+
+  /// Move a paused, already loaded audiobook to a newer position that was
+  /// synced from another device.
+  Future<void> adoptNewer() async {
+    final b = state.book;
+    if (b == null || state.format != BookFormat.audiobook || player.playing) return;
+    final p = ref.read(libraryProvider).positions[b.uuid];
+    if (p == null || p.timestamp <= _knownTs) return;
+    _knownTs = p.timestamp;
+    await seekToLocator(p.locator);
+  }
+
   /// Load an audiobook (format audiobook) or the audio half of a readaloud.
   /// Calls are queued so a startup preload can never interleave with a
   /// screen opening the same single player.
@@ -224,6 +238,7 @@ class PlayerController extends Notifier<PlayerState> {
       return;
     }
     state = PlayerState(book: book, format: format, loading: true, speed: _speedFor(format));
+    _knownTs = ref.read(libraryProvider).positions[book.uuid]?.timestamp ?? 0;
     await player.pause();
     final root = await DownloadService.pathFor(book.uuid, format);
 
@@ -617,6 +632,7 @@ class PlayerController extends Notifier<PlayerState> {
     final b = state.book;
     final t = state.track;
     if (b == null || t == null || state.format != BookFormat.audiobook) return;
+    _knownTs = DateTime.now().millisecondsSinceEpoch;
     await ref.read(positionServiceProvider).save(b, _audioLocator());
   }
 

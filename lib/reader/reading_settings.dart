@@ -61,6 +61,44 @@ class _HexFieldState extends State<_HexField> {
       );
 }
 
+/// Holds the value locally while dragging and applies it on release, so the
+/// book is not restyled on every tick.
+class _CommitSlider extends StatefulWidget {
+  final double value, min, max;
+  final int divisions;
+  final String Function(double) fmt;
+  final ValueChanged<double> onCommit;
+  const _CommitSlider({super.key, required this.value, required this.min, required this.max, required this.divisions, required this.fmt, required this.onCommit});
+  @override
+  State<_CommitSlider> createState() => _CommitSliderState();
+}
+
+class _CommitSliderState extends State<_CommitSlider> {
+  double? _drag;
+
+  @override
+  Widget build(BuildContext context) {
+    final v = (_drag ?? widget.value).clamp(widget.min, widget.max).toDouble();
+    return Row(children: [
+      Expanded(
+        child: Slider(
+          min: widget.min,
+          max: widget.max,
+          divisions: widget.divisions,
+          value: v,
+          label: widget.fmt(v),
+          onChanged: (x) => setState(() => _drag = x),
+          onChangeEnd: (x) {
+            widget.onCommit(x);
+            setState(() => _drag = null);
+          },
+        ),
+      ),
+      SizedBox(width: 56, child: Text(widget.fmt(v), textAlign: TextAlign.end)),
+    ]);
+  }
+}
+
 class ReadingSettingsSheet extends ConsumerStatefulWidget {
   final bool hasReadaloud;
   const ReadingSettingsSheet({super.key, this.hasReadaloud = false});
@@ -139,15 +177,7 @@ class _ReadingSettingsSheetState extends ConsumerState<ReadingSettingsSheet> {
         );
 
     Widget slider(String label, double value, double min, double max, int divisions, String Function(double) fmt, ValueChanged<double> onChanged) =>
-        row(
-          label,
-          Row(children: [
-            Expanded(
-              child: Slider(min: min, max: max, divisions: divisions, value: value.clamp(min, max).toDouble(), label: fmt(value), onChanged: onChanged),
-            ),
-            SizedBox(width: 56, child: Text(fmt(value), textAlign: TextAlign.end)),
-          ]),
-        );
+        row(label, _CommitSlider(key: ValueKey(label), value: value, min: min, max: max, divisions: divisions, fmt: fmt, onCommit: onChanged));
 
     Widget seg(String label, String value, Map<String, String> options, ValueChanged<String> onChanged) => row(
           label,
@@ -406,34 +436,44 @@ class _ReadingSettingsSheetState extends ConsumerState<ReadingSettingsSheet> {
 
     final tabs = [fontTab, layoutTab, colorTab, moreTab];
 
-    return DraggableScrollableSheet(
-      expand: false,
-      initialChildSize: .75,
-      maxChildSize: .95,
-      builder: (_, sc) => ListView(controller: sc, padding: const EdgeInsets.all(20), children: [
-        Text('Reading settings', style: Theme.of(context).textTheme.titleLarge),
-        const SizedBox(height: 12),
-        SegmentedButton<int>(
-          showSelectedIcon: false,
-          segments: const [
-            ButtonSegment(value: 0, label: Text('Font')),
-            ButtonSegment(value: 1, label: Text('Layout')),
-            ButtonSegment(value: 2, label: Text('Color')),
-            ButtonSegment(value: 3, label: Text('More')),
-          ],
-          selected: {_tab},
-          onSelectionChanged: (s) => setState(() => _tab = s.first),
-        ),
-        const SizedBox(height: 8),
-        ...tabs[_tab],
-        const SizedBox(height: 16),
-        OutlinedButton.icon(
-          icon: const Icon(Icons.restart_alt_rounded),
-          label: const Text('Reset reading style'),
-          onPressed: () => set((x) => x.resetReaderStyle()),
-        ),
-        const SizedBox(height: 24),
-      ]),
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: 520, maxHeight: MediaQuery.sizeOf(context).height * .75),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 8, 0),
+            child: Row(children: [
+              Expanded(child: Text('Reading settings', style: Theme.of(context).textTheme.titleLarge)),
+              IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => Navigator.pop(context)),
+            ]),
+          ),
+          SegmentedButton<int>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(value: 0, label: Text('Font')),
+              ButtonSegment(value: 1, label: Text('Layout')),
+              ButtonSegment(value: 2, label: Text('Color')),
+              ButtonSegment(value: 3, label: Text('More')),
+            ],
+            selected: {_tab},
+            onSelectionChanged: (s) => setState(() => _tab = s.first),
+          ),
+          const SizedBox(height: 8),
+          Flexible(
+            child: ListView(key: ValueKey(_tab), shrinkWrap: true, padding: const EdgeInsets.fromLTRB(20, 0, 20, 20), children: [
+              sw('Lock seeking', p.lockSeek, (v) => set((x) => x.copyWith(lockSeek: v))),
+              ...tabs[_tab],
+              const SizedBox(height: 16),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.restart_alt_rounded),
+                label: const Text('Reset reading style'),
+                onPressed: () => set((x) => x.resetReaderStyle()),
+              ),
+            ]),
+          ),
+        ]),
+      ),
     );
   }
 }

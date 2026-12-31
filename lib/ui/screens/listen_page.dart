@@ -21,24 +21,48 @@ class ListenPage extends ConsumerStatefulWidget {
   ConsumerState<ListenPage> createState() => _ListenPageState();
 }
 
-class _ListenPageState extends ConsumerState<ListenPage> {
+class _ListenPageState extends ConsumerState<ListenPage> with WidgetsBindingObserver {
   String? _error;
   double? _drag;
-  bool _showRemaining = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     ref.read(lastBookProvider).recordOpened(widget.uuid, BookFormat.audiobook);
     WidgetsBinding.instance.addPostFrameCallback((_) => _open());
   }
 
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _sync();
+    if (state == AppLifecycleState.paused) ref.read(positionServiceProvider).flush();
+  }
+
+  Future<void> _sync() async {
+    final book = ref.read(libraryProvider).byUuid(widget.uuid);
+    if (book == null) return;
+    await ref.read(positionServiceProvider).pull(book);
+    if (!mounted) return;
+    final ctl = ref.read(playerProvider.notifier);
+    if (ctl.isLoaded(book, BookFormat.audiobook)) await ctl.adoptNewer();
+  }
+
   Future<void> _open() async {
-    final lib = ref.read(libraryProvider);
-    final book = lib.byUuid(widget.uuid);
+    final book = ref.read(libraryProvider).byUuid(widget.uuid);
     if (book == null) return;
     try {
-      final start = lib.positions[book.uuid]?.locator;
+      await ref.read(positionServiceProvider).pull(book);
+      if (!mounted) return;
+      final ctl = ref.read(playerProvider.notifier);
+      if (ctl.isLoaded(book, BookFormat.audiobook)) await ctl.adoptNewer();
+      final start = ref.read(libraryProvider).positions[book.uuid]?.locator;
       await ref.read(playerProvider.notifier).open(book, BookFormat.audiobook, start: start, autoplay: widget.autoplay);
     } catch (e) {
       setState(() => _error = '$e');
@@ -63,6 +87,9 @@ class _ListenPageState extends ConsumerState<ListenPage> {
     final chapter = ctl.currentChapter?.title ?? st.track?.title ?? '';
     final width = MediaQuery.of(context).size.width;
     final coverWidth = (width * .66).clamp(180.0, 340.0);
+    final lockSeek = ref.watch(prefsProvider.select((p) => p.lockSeek));
+    final atSpeed = ref.watch(prefsProvider.select((p) => p.timeAtSpeed));
+    String time(Duration d) => fmtDuration(atSpeed ? d * (1 / st.speed) : d);
     final sleepActive = st.sleepLeft != null || st.sleepEndOfTrack;
 
     return Scaffold(
@@ -154,7 +181,7 @@ class _ListenPageState extends ConsumerState<ListenPage> {
                       ),
                       child: Slider(
                         value: value,
-                        onChanged: ready ? (v) => setState(() => _drag = v) : null,
+                        onChanged: ready && !lockSeek ? (v) => setState(() => _drag = v) : null,
                         onChangeEnd: (v) async {
                           await ctl.seekOverall(Duration(milliseconds: (total.inMilliseconds * v).round()));
                           if (mounted) setState(() => _drag = null);
@@ -164,18 +191,8 @@ class _ListenPageState extends ConsumerState<ListenPage> {
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 4),
                       child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                        Text(fmtDuration(shownPos), style: theme.textTheme.labelLarge?.copyWith(color: scheme.onSurfaceVariant)),
-                        InkWell(
-                          borderRadius: BorderRadius.circular(8),
-                          onTap: () => setState(() => _showRemaining = !_showRemaining),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                            child: Text(
-                              _showRemaining ? '-${fmtDuration(total - shownPos)}' : fmtDuration(total),
-                              style: theme.textTheme.labelLarge?.copyWith(color: scheme.onSurfaceVariant),
-                            ),
-                          ),
-                        ),
+                        for (final t in [time(shownPos), '-${time(total - shownPos)}', time(total)])
+                          Text(t, style: theme.textTheme.labelLarge?.copyWith(color: scheme.onSurfaceVariant)),
                       ]),
                     ),
                     const SizedBox(height: 12),
