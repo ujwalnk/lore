@@ -1,4 +1,4 @@
-<!-- sync-timestamp: 1798742667 (2026-12-31T18:44:27Z) -->
+<!-- sync-timestamp: 1798782487 (2027-01-01T05:48:07Z) -->
 # Lore (Storyteller Flutter client): repo context
 
 Flutter rewrite of the Storyteller mobile app (original: React Native / Expo, `applications/mobile`).
@@ -55,6 +55,7 @@ README setup mentions `flutter create --platforms=android,ios --org app.storytel
 
 ## Gotchas and conventions
 
+- Paginated reader: a chapter's scroll range ends at the last text column, so `pages()` in `reader_js.dart` pads it to whole pages with an invisible `<st-tail>` element. Call `pages()` before `scrollTo` on a page that may be the last, and do not go back to `round(scrollWidth / W)` (cuts off or skips the last page).
 - Closures passed to `Isolate.run` must capture only simple values (Strings). Capturing `this`, DB handles or Riverpod closures fails with "object is unsendable". The extraction function is top-level for this reason. Keep it that way.
 - `extractFileToDisk` picks its decoder from the file extension, so the partial/downloaded file must end in `.zip`.
 - The logger uses `ProductionFilter` deliberately; the default filter silences release builds and left the in-app log empty. Errors escaping try/catch are routed to the log via `FlutterError.onError` and `PlatformDispatcher.onError`.

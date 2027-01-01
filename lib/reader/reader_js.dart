@@ -68,9 +68,23 @@ function layoutCss(){
     'column-count:' + m.n + '!important;column-gap:' + (m.ml + m.mr) + 'px!important;column-fill:auto!important;box-sizing:content-box!important;position:static!important}' +
     'img,svg,video{max-width:100%!important;max-height:' + ch + 'px!important;object-fit:contain!important;break-inside:avoid!important}';
 }
+// The scroll range ends at the last column that has text, not at a page
+// boundary: it misses the right margin, or a whole column when the last page is
+// half filled. The WebView then clamps the scroll to the last page (text pushed
+// right and cut off) or the page is not counted at all. An invisible 1px
+// element at the far edge of the last page pads the range to whole pages.
 function pages(){
+  var el = document.getElementById('st-tail');
+  if (cfg.scroll) { if (el) el.parentNode.removeChild(el); return 1; }
+  if (!el) { el = document.createElement('st-tail'); el.id = 'st-tail'; document.documentElement.appendChild(el); }
+  var x = window.scrollX;
+  el.style.cssText = 'display:none!important';
   var sw = Math.max(document.documentElement.scrollWidth, document.body ? document.body.scrollWidth : 0);
-  return Math.max(1, Math.round(sw / W()));
+  // A new page starts one left margin past the boundary; smaller spills don't count.
+  var n = Math.max(1, Math.ceil((sw - metrics().ml - 1) / W()));
+  el.style.cssText = 'display:block!important;position:absolute!important;top:0!important;left:' + (n * W() - 1) + 'px!important;width:1px!important;height:1px!important;margin:0!important;padding:0!important;visibility:hidden!important;pointer-events:none!important';
+  if (window.scrollX !== x) window.scrollTo(x, window.scrollY);
+  return n;
 }
 function curPage(){ return Math.round((window.scrollX || document.documentElement.scrollLeft || 0) / W()); }
 function scrollMax(){ return Math.max(0, document.documentElement.scrollHeight - H()); }
@@ -92,6 +106,7 @@ function showEl(el, force){
   } else {
     var x = r.left + (window.scrollX || 0);
     var pg = Math.max(0, Math.floor((x + 1) / W()));
+    pages(); // make sure the last page is fully scrollable
     if (pg !== curPage()) window.scrollTo(pg * W(), 0);
   }
   report();
@@ -568,10 +583,13 @@ document.addEventListener('touchmove', function(e){
   if (!ov.active) {
     // Overscroll begins the moment a drag pushes against an edge it already sits on.
     // `base` follows the finger until then, so a drag that scrolled to the edge starts from zero.
+    // At the edge it stays put: a slow drag moves under 3px per event and must add up.
+    // (Moving it here to `y` would make `raw` 0 below and cancel the pull at once.)
     var dy = y - ov.base;
-    if (atBottom() && dy < -2) { ov.active = true; ov.dir = 1; ov.base = y; }
-    else if (atTop() && dy > 2) { ov.active = true; ov.dir = -1; ov.base = y; }
+    if (atBottom() && dy < 0) { if (dy > -3) return; ov.dir = 1; }
+    else if (atTop() && dy > 0) { if (dy < 3) return; ov.dir = -1; }
     else { ov.base = y; return; }
+    ov.active = true;
   }
   var raw = ov.dir > 0 ? ov.base - y : y - ov.base;
   if (raw <= 0) { ovReset(); ov.base = y; return; }

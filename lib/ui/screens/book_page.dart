@@ -428,25 +428,30 @@ class _FormatTile extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 10),
-        Row(children: [
-          Icon(_iconFor(format), size: 18, color: scheme.primary),
-          const SizedBox(width: 6),
-          Expanded(child: Text(format.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleSmall)),
-          if (info.done)
-            SizedBox(
-              width: 28,
-              height: 28,
-              child: IconButton(
-                padding: EdgeInsets.zero,
-                iconSize: 20,
-                icon: const Icon(Icons.delete_outline_rounded),
-                tooltip: 'Remove from device',
-                onPressed: () => _confirmRemove(context, ref, book, format),
+        // Rows that only some states fill keep their height in every state, so
+        // the buttons of the two tiles stay level.
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 28),
+          child: Row(children: [
+            Icon(_iconFor(format), size: 18, color: scheme.primary),
+            const SizedBox(width: 6),
+            Expanded(child: Text(format.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleSmall)),
+            if (info.done)
+              SizedBox(
+                width: 28,
+                height: 28,
+                child: IconButton(
+                  padding: EdgeInsets.zero,
+                  iconSize: 20,
+                  icon: const Icon(Icons.delete_outline_rounded),
+                  tooltip: 'Remove from device',
+                  onPressed: () => _confirmRemove(context, ref, book, format),
+                ),
               ),
-            ),
-        ]),
+          ]),
+        ),
         Padding(
-          padding: const EdgeInsets.only(top: 2, bottom: 10),
+          padding: const EdgeInsets.only(top: 2, bottom: 4),
           child: Text(
             _stateText(info),
             maxLines: 1,
@@ -454,14 +459,18 @@ class _FormatTile extends ConsumerWidget {
             style: theme.textTheme.bodySmall?.copyWith(color: info.failed ? scheme.error : scheme.onSurfaceVariant),
           ),
         ),
-        if (info.active || info.paused || (info.failed && info.resumable))
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(3),
-              child: LinearProgressIndicator(value: info.extracting || (info.downloading && info.progress == 0) ? null : pct, minHeight: 4),
-            ),
-          ),
+        SizedBox(
+          height: 10,
+          child: info.active || info.paused || (info.failed && info.resumable)
+              ? Align(
+                  alignment: Alignment.topCenter,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(3),
+                    child: LinearProgressIndicator(value: info.extracting || (info.downloading && info.progress == 0) ? null : pct, minHeight: 4),
+                  ),
+                )
+              : null,
+        ),
         action,
         if (info.failed && info.error != null)
           Padding(

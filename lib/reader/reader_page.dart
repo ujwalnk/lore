@@ -763,6 +763,14 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
                     Text(chapter, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: fg.withValues(alpha: .65), fontSize: 12)),
                 ]),
               ),
+              if (_book!.hasReadaloud)
+                IconButton(
+                  icon: Icon(Icons.record_voice_over_rounded, color: fg),
+                  tooltip: _ra ? 'Turn off read aloud' : 'Read aloud',
+                  isSelected: _ra,
+                  style: IconButton.styleFrom(backgroundColor: _ra ? fg.withValues(alpha: .12) : null),
+                  onPressed: _toggleReadaloud,
+                ),
               FormatSwitchButton(book: _book!, from: BookFormat.ebook, color: fg),
             ]),
           ),
@@ -772,12 +780,12 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
   }
 
   /// One labelled button in the bottom bar.
-  Widget _action(IconData icon, String label, Color fg, VoidCallback onTap, {bool active = false}) => Expanded(
+  Widget _action(IconData icon, String label, Color fg, VoidCallback onTap) => Expanded(
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
           onTap: onTap,
           child: Ink(
-            decoration: BoxDecoration(color: active ? fg.withValues(alpha: .12) : null, borderRadius: BorderRadius.circular(16)),
+            decoration: BoxDecoration(borderRadius: BorderRadius.circular(16)),
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               Icon(icon, color: fg),
@@ -843,8 +851,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
               Row(children: [
                 _action(Icons.format_list_bulleted_rounded, 'Contents', fg, _openNavigation),
                 _action(Icons.bookmark_add_rounded, 'Bookmark', fg, _addBookmark),
-                if (_book!.hasReadaloud) _action(Icons.record_voice_over_rounded, 'Read aloud', fg, _toggleReadaloud, active: _ra),
-                _action(Icons.text_fields_rounded, 'Display', fg, _openSettings),
+                _action(Icons.settings_rounded, 'Display', fg, _openSettings),
               ]),
             ]),
           ),
