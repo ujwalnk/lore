@@ -518,6 +518,29 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
     await _startReadaloud(play: true);
   }
 
+  /// Selection bar (ebook mode): turn read-aloud on at the selected sentence.
+  Future<void> _readFromSelection() async {
+    final sel = _selection;
+    final book = _book;
+    if (sel == null || book == null) return;
+    final frag = sel['fragment'] as String?;
+    _web?.evaluateJavascript(source: 'ST.clearSelection()');
+    setState(() => _selection = null);
+    final done = ref.read(downloadsProvider)['${book.uuid}|${BookFormat.readaloud.apiName}']?.done ?? false;
+    // No sentence timings loaded yet: same as the top-bar button (download, or reopen).
+    if (!done || !_hasRaPkg) return _toggleReadaloud();
+    final clip = frag == null ? null : _pkg!.clipFor(_pkg!.spine[_spine].href, frag);
+    if (clip == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('There is no narration for this sentence.')));
+      return;
+    }
+    setState(() => _ra = true);
+    _follow = true;
+    _fragment = frag;
+    _web?.evaluateJavascript(source: 'ST.setReadaloud(true); ST.setClip(${jsonEncode(frag)}, false)');
+    await _startReadaloud(at: _locatorOfClip(clip), play: true);
+  }
+
   Future<void> _togglePlay() async {
     final ctl = ref.read(playerProvider.notifier);
     final st = ref.read(playerProvider);
@@ -873,6 +896,12 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
             child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
               for (final e in highlightColors.entries)
                 GestureDetector(onTap: () => _highlightSelection(e.key), child: CircleAvatar(radius: 14, backgroundColor: e.value)),
+              if (_book!.hasReadaloud)
+                IconButton(
+                  icon: const Icon(Icons.record_voice_over_rounded),
+                  tooltip: 'Read aloud from here',
+                  onPressed: _readFromSelection,
+                ),
               IconButton(
                 icon: const Icon(Icons.copy_rounded),
                 onPressed: () {

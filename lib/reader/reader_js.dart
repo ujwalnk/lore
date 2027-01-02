@@ -442,9 +442,20 @@ document.addEventListener('selectionchange', function(){
     var r = s.getRangeAt(0);
     var a = pt(r.startContainer, r.startOffset), b = pt(r.endContainer, r.endOffset);
     if (!a || !b) { call('selection', null); return; }
-    call('selection', {text: s.toString(), domRange: {start: a, end: b}});
+    call('selection', {text: s.toString(), domRange: {start: a, end: b}, fragment: fragOfRange(r)});
   }, 250);
 });
+
+// The sentence a selection starts in, for "read aloud from here".
+function fragOfRange(r){
+  var id = fragOf(r.startContainer);
+  if (id) return id;
+  for (var i = 0; i < fragList.length; i++) {
+    var el = document.getElementById(fragList[i]);
+    if (el && r.intersectsNode(el)) return fragList[i];
+  }
+  return null;
+}
 
 // ---- read aloud
 ST.setFragments = function(ids){

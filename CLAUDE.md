@@ -1,4 +1,4 @@
-<!-- sync-timestamp: 1798782487 (2027-01-01T05:48:07Z) -->
+<!-- sync-timestamp: 1798871047 (2027-01-02T06:24:07Z) -->
 # Lore (Storyteller Flutter client): repo context
 
 Flutter rewrite of the Storyteller mobile app (original: React Native / Expo, `applications/mobile`).
@@ -75,7 +75,9 @@ Android Auto / CarPlay, home-screen mini-player widget, hinge/foldable support, 
 `assets/fonts/`: EB Garamond, Cormorant Garamond (OFL), Literata, Bookerly, OpenDyslexic, Young Serif. `assets/images/` (icon, logo), `assets/app_icon.png` (for `flutter_launcher_icons`). Note: the `pubspec.yaml` asset list covers only `assets/images/` plus the declared font families; `UI font Inter` mentioned in the README is not declared in the font list.
 ## Quick open and home screen widgets (Android)
 
+- Reader selection bar (long press with read-aloud off): highlight colours, "read aloud from here" (books with a readaloud; uses the `fragment` sent with the JS `selection` call; deliberate, so not blocked by `lockSeek`), copy.
 - Long press / double tap on a `BookTile` opens ebook or audiobook (`longPressOpens` pref; `ui/widgets/open_book.dart`).
 - Widgets (2x2, 2x4, no seek bar): `lib/home_widget_sync.dart` pushes data via `home_widget`; native side is `LoreWidgets.kt` + `res/*/lore_widget_*`.
+- Widget look: translucent tinted "glass" (`lore_widget_bg`; launchers allow no real blur), minimal. The cover bitmap is cropped in Kotlin to its slot, so keep the size maths in `cover()` in step with the layouts.
 - Widget taps are `lorewidget://` URIs handled in `startup.dart`; Flutter deep linking is disabled in the manifest.
 - Widgets show the latest audiobook (`lastPlayed`). Rewind / play / forward send media-button broadcasts to audio_service; `LoreAudioHandler.markReady` holds cold-start presses until preload finishes.
