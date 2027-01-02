@@ -501,7 +501,7 @@ class CustomFontsPage extends ConsumerWidget {
                       if (await file.exists()) await file.delete();
                       ref.read(prefsProvider.notifier).update((x) => x.copyWith(
                           customFonts: x.customFonts.where((e) => e['name'] != f['name']).toList(),
-                          serifFont: x.serifFont == f['name'] ? 'Bookerly' : x.serifFont,
+                          serifFont: x.serifFont == f['name'] ? 'EB Garamond' : x.serifFont,
                           sansFont: x.sansFont == f['name'] ? 'Roboto' : x.sansFont,
                           monoFont: x.monoFont == f['name'] ? 'Courier New' : x.monoFont));
                     },

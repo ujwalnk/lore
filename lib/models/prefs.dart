@@ -553,6 +553,9 @@ class Preferences {
 
   factory Preferences.fromJson(Map<String, dynamic> stored) {
     final j = Map<String, dynamic>.of(stored);
+    // Bookerly is no longer bundled: fall back to the default unless it was imported.
+    final imported = (j['customFonts'] as List?)?.any((f) => (f as Map)['name'] == 'Bookerly') ?? false;
+    if (!imported) j.removeWhere((_, v) => v == 'Bookerly');
     // 22px all round was the old default (the slider moves in steps of 4, so it
     // was never picked by hand): move those installs to the tighter margins.
     const margins = ['marginTop', 'marginBottom', 'marginLeft', 'marginRight'];

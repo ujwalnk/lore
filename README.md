@@ -1,55 +1,41 @@
-# Storyteller – Flutter port
+# Lore
 
-A Flutter rewrite of the Storyteller mobile app (`applications/mobile`, React Native / Expo).
-It talks to the same Storyteller server (`/api/v2`), so your existing library, reading
-positions and statuses carry over.
+An unofficial Flutter client for [Storyteller](https://storyteller-platform.dev/), for Android.
+Read ebooks, listen to audiobooks, or do both with readalouds, where the text is highlighted in time with the narration.
+It connects to your own Storyteller server, so your library, statuses and reading positions carry over.
 
-## What is ported
+Lore is not affiliated with the Storyteller project.
 
-| Original (RN / Expo)                         | Flutter                                              |
-|----------------------------------------------|------------------------------------------------------|
-| expo-router                                  | `go_router`                                          |
-| Redux Toolkit + RTK Query + sagas            | `flutter_riverpod` (Notifiers) + `dio`               |
-| Kysely + op-sqlite                           | `sqflite` (`lib/data/db.dart`)                       |
-| expo-secure-store                            | `flutter_secure_storage`                             |
-| expo-auth-session / web browser login        | `flutter_web_auth_2` (`storyteller://` callback)     |
-| expo-camera QR device login                  | `mobile_scanner`                                     |
-| react-native-track-player / Readium audio    | `just_audio` + `audio_service`               |
-| Readium navigator (EPUB, media overlays)     | `flutter_inappwebview` + local loopback server + SMIL parser (`archive`, `xml`) |
-| expo-file-system downloads                   | `dio` download + `archive` extraction                |
-| expo-keep-awake                              | `wakelock_plus`                                      |
-| expo-image                                   | `cached_network_image` (authenticated)               |
-| Bookerly / OpenDyslexic / YoungSerif fonts   | bundled in `assets/fonts` (+ Inter for UI, Literata for reading, both OFL) |
+## Features
 
-Features: server login (browser or QR), library with shelves (on this device, currently reading,
-next up, start reading, recently added, collections), series/author/narrator/tag pages, search,
-book details with status change, per-format download (readaloud / ebook / audiobook),
-audiobook player (background playback, speed, sleep timer, tracks, auto-rewind),
-EPUB reader (paginated or scroll, 1/2 columns, themes incl. custom, fonts incl. custom,
-TOC, bookmarks, highlights, footnotes), **readaloud** (SMIL-synced highlight, tap-to-seek,
-chapter following), reading-position sync with the server (offline queue), logs.
+* Sign in in the browser or by QR code; more than one server
+* Shelves, collections, series, author, narrator and tag pages, and search
+* Downloads for offline use, with pause and resume
+* Audiobook player with background playback, speed control and sleep timer
+* EPUB reader: paginated or scrolling, one or two columns, themes, custom fonts, contents, bookmarks, highlights and footnotes
+* Read aloud with synced highlighting; long-press a sentence to start or jump there
+* Reading position sync, queued while offline
+* Home screen widgets (2×2 and 4×2) with cover, playback controls and a shortcut to the ebook
+* Headphone, Bluetooth and lock-screen buttons: next and previous skip forward and back
 
-## Not ported (needs native work)
+## Build
 
-* Android Auto / CarPlay, home-screen mini-player widget, hinge/foldable support, EAS build config.
-* Importing local EPUB files.
-* Readium's exact `position` numbering (we sync `progression` / `totalProgression` / fragments).
-
-## Setup
+You need the Flutter SDK (3.27 or later) and a Storyteller server.
 
 ```bash
-cd storyteller_flutter
-flutter create --platforms=android,ios --org app.storyteller .   # generates android/ and ios/
-python3 tool/configure_platforms.py                              # patches manifests / Info.plist
 flutter pub get
-flutter run
+flutter run                  # on a connected device
+flutter build apk --release
 ```
 
-Notes
-* The app shares a single `AudioPlayer` (owned by `LoreAudioHandler`) for audiobook and readaloud.
-* The default reader font is **Literata** (bundled); Bookerly and OpenDyslexic are still selectable.
-* App chrome uses Material 3 with dynamic colour (wallpaper palette on Android 12+, brand seed otherwise);
-  light / dark / auto is in Settings. Reader themes (Day / Sepia / Night / custom) apply only inside the reader.
-* iOS: after `flutter create`, set a deployment target of 13.0+ in `ios/Podfile`.
-* The source has not been compiled in the authoring environment (no Flutter SDK available);
-  run `flutter analyze` first and expect small API drift fixes depending on your Flutter / package versions.
+Release builds are currently signed with the debug key. Add your own signing config before distributing an APK.
+
+## Not included yet
+
+* iOS
+* Android Auto
+* Importing local EPUB files
+
+## Licence
+
+[AGPL-3.0-or-later](LICENSE). Credits and other licences are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

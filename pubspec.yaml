@@ -1,7 +1,7 @@
 name: lore
-description: Storyteller mobile client (Flutter port) - ebooks, audiobooks and synced readalouds.
+description: Lore, an unofficial Storyteller client for ebooks, audiobooks and synced readalouds.
 publish_to: "none"
-version: 0.2.0
+version: 0.1.9
 
 environment:
   sdk: ">=3.6.0 <4.0.0"
@@ -92,16 +92,6 @@ flutter:
         - asset: assets/fonts/Literata-Italic.ttf
           style: italic
         - asset: assets/fonts/Literata-BoldItalic.ttf
-          weight: 700
-          style: italic
-    - family: Bookerly
-      fonts:
-        - asset: assets/fonts/Bookerly-Regular.ttf
-        - asset: assets/fonts/Bookerly-Bold.ttf
-          weight: 700
-        - asset: assets/fonts/Bookerly-Italic.ttf
-          style: italic
-        - asset: assets/fonts/Bookerly-BoldItalic.ttf
           weight: 700
           style: italic
     - family: OpenDyslexic

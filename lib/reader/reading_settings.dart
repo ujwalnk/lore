@@ -15,7 +15,6 @@ import 'reader_js.dart' show systemFontChoices;
 /// Every font the pickers offer: bundled, imported, then common system fonts.
 List<String> fontChoices(Preferences p) => {
       'EB Garamond',
-      'Bookerly',
       'OpenDyslexic',
       ...p.customFonts.map((f) => f['name']!),
       ...systemFontChoices,
