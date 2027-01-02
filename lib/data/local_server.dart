@@ -1,56 +1,96 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'package:path/path.dart' as p;
 import '../core/constants.dart';
+import '../core/safe_path.dart';
+
+/// Sent with every response. A book is untrusted input: it gets no scripts
+/// (inline, event handlers and `javascript:` URLs included), no frames, no
+/// forms and nothing from the network. The app's own reader script is injected
+/// through the WebView, which this policy does not apply to.
+const readerContentSecurityPolicy = "default-src 'none'; script-src 'none'; "
+    "style-src 'self' 'unsafe-inline' data:; img-src 'self' data: blob:; "
+    "font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self'; "
+    "frame-src 'none'; child-src 'none'; worker-src 'none'; object-src 'none'; "
+    "form-action 'none'; base-uri 'self'";
+
+const _fontExtensions = {'.ttf', '.otf', '.woff', '.woff2'};
 
 /// Tiny loopback HTTP server that serves an extracted EPUB (and bundled fonts)
 /// to the reader WebView. Replaces Readium's GCDWebServer adapter.
+///
+/// Every URL starts with a random per-reader token, so other apps on the device
+/// that find the port cannot read anything.
 class LocalServer {
   final HttpServer _server;
   final String root;
   final String fontsDir;
-  LocalServer._(this._server, this.root, this.fontsDir);
+  final String _token;
+  LocalServer._(this._server, this.root, this.fontsDir, this._token);
 
   int get port => _server.port;
   String url(String rootRelativePath) =>
-      'http://127.0.0.1:$port/${rootRelativePath.split('/').map(Uri.encodeComponent).join('/')}';
+      'http://127.0.0.1:$port/$_token/${rootRelativePath.split('/').map(Uri.encodeComponent).join('/')}';
+
+  /// Path prefix of the font files, for the reader stylesheet.
+  String get fontBase => '/$_token$kFontRoute';
+
+  /// The book path behind [u], or null when [u] is not a page of this server.
+  String? relativePath(Uri u) {
+    if (u.scheme != 'http' || u.host != '127.0.0.1' || u.port != port) return null;
+    try {
+      final s = u.pathSegments;
+      if (s.length < 2 || s.first != _token || !s.skip(1).every(isPlainSegment)) return null;
+      return s.skip(1).join('/');
+    } catch (_) {
+      return null;
+    }
+  }
 
   static Future<LocalServer> start(String root, String fontsDir) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    final s = LocalServer._(server, root, fontsDir);
+    final random = Random.secure();
+    final token = base64Url.encode([for (var i = 0; i < 24; i++) random.nextInt(256)]);
+    final s = LocalServer._(server, root, fontsDir, token);
     server.listen(s._handle);
     return s;
   }
 
   Future<void> _handle(HttpRequest req) async {
+    Future<void> deny(int status) {
+      req.response.statusCode = status;
+      return req.response.close();
+    }
+
     try {
-      final path = Uri.decodeComponent(req.uri.path);
-      File file;
-      if (path.startsWith(kFontRoute)) {
-        file = File(p.join(fontsDir, p.basename(path)));
+      if (req.method != 'GET' && req.method != 'HEAD') return await deny(405);
+      if (req.headers.value('host') != '127.0.0.1:$port') return await deny(403);
+      final segments = req.uri.pathSegments; // each one already percent-decoded
+      if (segments.isEmpty || segments.first != _token) return await deny(404);
+      final rest = segments.sublist(1);
+      if (rest.isEmpty || !rest.every(isPlainSegment)) return await deny(403);
+
+      final File? file;
+      if (rest.first == '__st') {
+        final isFont = rest.length == 3 && rest[1] == 'fonts' && _fontExtensions.contains(p.extension(rest[2]).toLowerCase());
+        file = isFont ? await containedFile(fontsDir, rest[2]) : null;
       } else {
-        final clean = p.normalize(path.substring(1));
-        if (clean.startsWith('..')) {
-          req.response.statusCode = 403;
-          await req.response.close();
-          return;
-        }
-        file = File(p.join(root, clean));
+        file = await containedFile(root, rest.join('/'));
       }
-      if (!await file.exists()) {
-        req.response.statusCode = 404;
-        await req.response.close();
-        return;
-      }
+      if (file == null) return await deny(404);
+
       req.response.headers
         ..set('Content-Type', _mime(file.path))
-        ..set('Access-Control-Allow-Origin', '*')
-        ..set('Cache-Control', 'no-cache');
-      await req.response.addStream(file.openRead());
+        ..set('Content-Security-Policy', readerContentSecurityPolicy)
+        ..set('X-Content-Type-Options', 'nosniff')
+        ..set('Referrer-Policy', 'no-referrer')
+        ..set('Cache-Control', 'no-store');
+      if (req.method == 'GET') await req.response.addStream(file.openRead());
       await req.response.close();
     } catch (_) {
       try {
-        req.response.statusCode = 500;
-        await req.response.close();
+        await deny(500);
       } catch (_) {}
     }
   }
@@ -60,6 +100,7 @@ class LocalServer {
   static String _mime(String path) {
     switch (p.extension(path).toLowerCase()) {
       case '.xhtml':
+      case '.xht':
       case '.xml':
         return 'application/xhtml+xml; charset=utf-8';
       case '.html':

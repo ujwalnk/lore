@@ -256,7 +256,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
     final clip = ref.read(playerProvider).clip;
     final activeFragment = (_ra && clip != null && clip.textHref == href && _follow) ? clip.fragment : null;
     return {
-      'css': buildReaderCss(prefs, theme),
+      'css': buildReaderCss(prefs, theme, fontBase: _server!.fontBase),
       'cfg': _cfg(prefs, theme),
       'target': _target,
       'fragments': _hasRaPkg ? _pkg!.clipsFor(href).map((c) => c.fragment).toList() : <String>[],
@@ -333,7 +333,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
       _nativeMinFont = minFont;
       await _web!.setSettings(settings: InAppWebViewSettings(minimumFontSize: minFont));
     }
-    await _web!.evaluateJavascript(source: 'ST.setStyle(${jsonEncode(buildReaderCss(prefs, theme))}, ${jsonEncode(_cfg(prefs, theme))})');
+    await _web!.evaluateJavascript(source: 'ST.setStyle(${jsonEncode(buildReaderCss(prefs, theme, fontBase: _server!.fontBase))}, ${jsonEncode(_cfg(prefs, theme))})');
   }
 
   void _registerHandlers(InAppWebViewController c) {
@@ -342,14 +342,20 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
       // Audio may have been prepared before the page was ready.
       if (_ra) _onClip(ref.read(playerProvider).clip);
     });
+    // Handler arguments come from the page: check their shape before use.
     c.addJavaScriptHandler(handlerName: 'progress', callback: (args) {
-      final m = (args.first as Map).cast<String, dynamic>();
-      _fragment = m['fragment'] as String?;
-      _page = (m['page'] as num?)?.toInt() ?? 0;
-      _pages = (m['pages'] as num?)?.toInt() ?? 1;
-      _onProgress((m['progression'] as num).toDouble(), m['fragment'] as String?);
+      final m = _mapArg(args);
+      final progression = m?['progression'];
+      if (m == null || progression is! num || !progression.isFinite) return;
+      final fragment = m['fragment'] is String ? m['fragment'] as String : null;
+      final page = m['page'], pages = m['pages'];
+      _fragment = fragment;
+      _page = page is num && page.isFinite && page > 0 ? page.toInt() : 0;
+      _pages = pages is num && pages.isFinite && pages > 1 ? pages.toInt() : 1;
+      _onProgress(progression.toDouble().clamp(0.0, 1.0), fragment);
     });
     c.addJavaScriptHandler(handlerName: 'edge', callback: (args) {
+      if (args.isEmpty || (args.first != 'next' && args.first != 'prev')) return;
       if (args.first == 'next') {
         if (_spine + 1 < _pkg!.spine.length) {
           _follow = false;
@@ -374,34 +380,31 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
     c.addJavaScriptHandler(handlerName: 'toggleUi', callback: (_) {
       if (mounted) setState(() => _showUi = !_showUi);
     });
-    c.addJavaScriptHandler(handlerName: 'link', callback: (args) async {
-      final href = (args.first as Map)['href'] as String;
-      final u = Uri.parse(href);
-      if (u.host == '127.0.0.1' && u.port == _server!.port) {
-        final path = Uri.decodeComponent(u.path.substring(1));
-        final i = _pkg!.spineIndexOf(path);
-        if (i >= 0) {
-          _follow = false;
-          _gotoSpine(i, {if (u.fragment.isNotEmpty) 'fragment': u.fragment, if (u.fragment.isEmpty) 'progression': 0.0});
-        }
-      } else if (await canLaunchUrl(u)) {
-        launchUrl(u, mode: LaunchMode.externalApplication);
-      }
+    c.addJavaScriptHandler(handlerName: 'link', callback: (args) {
+      final href = _mapArg(args)?['href'];
+      final u = href is String ? Uri.tryParse(href) : null;
+      if (u != null) _openLink(u);
     });
     c.addJavaScriptHandler(handlerName: 'selection', callback: (args) {
       if (!mounted) return;
-      setState(() => _selection = args.isEmpty || args.first == null ? null : (args.first as Map).cast<String, dynamic>());
+      final m = _mapArg(args);
+      final valid = m != null && m['text'] is String && m['domRange'] is Map;
+      setState(() => _selection = valid ? m : null);
     });
-    c.addJavaScriptHandler(handlerName: 'highlightTap', callback: (args) => _editHighlight((args.first as Map)['id'] as String));
+    c.addJavaScriptHandler(handlerName: 'highlightTap', callback: (args) {
+      final id = _mapArg(args)?['id'];
+      if (id is String && _highlights.any((h) => h['uuid'] == id)) _editHighlight(id);
+    });
     c.addJavaScriptHandler(handlerName: 'footnote', callback: (args) {
-      final text = (args.first as Map)['text'] as String? ?? '';
-      if (text.isEmpty || !mounted) return;
-      showModalBottomSheet(context: context, builder: (_) => SafeArea(child: Padding(padding: const EdgeInsets.all(20), child: Text(text))));
+      final text = _mapArg(args)?['text'];
+      if (text is! String || text.isEmpty || !mounted) return;
+      showModalBottomSheet(context: context, builder: (_) => SafeArea(child: SingleChildScrollView(padding: const EdgeInsets.all(20), child: Text(text))));
     });
     // Long press on a sentence while reading aloud: move the narration there.
     c.addJavaScriptHandler(handlerName: 'seekFragment', callback: (args) async {
       if (!_ra || _book == null || ref.read(prefsProvider).lockSeek) return;
-      final id = (args.first as Map)['id'] as String;
+      final id = _mapArg(args)?['id'];
+      if (id is! String) return;
       final clip = _pkg!.clipFor(_pkg!.spine[_spine].href, id);
       if (clip == null) return;
       HapticFeedback.selectionClick();
@@ -410,6 +413,48 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
       _web?.evaluateJavascript(source: 'ST.setClip(${jsonEncode(id)}, false)');
       await _startReadaloud(at: _locatorOfClip(clip), play: true);
     });
+  }
+
+  Map<String, dynamic>? _mapArg(List<dynamic> args) {
+    final a = args.isEmpty ? null : args.first;
+    return a is Map && a.keys.every((k) => k is String) ? a.cast<String, dynamic>() : null;
+  }
+
+  bool _confirmingLink = false;
+
+  /// A link the person tapped: a chapter of this book, or (after asking) an
+  /// outside address. Anything else is ignored.
+  Future<void> _openLink(Uri u) async {
+    final path = _server!.relativePath(u);
+    if (path != null) {
+      final i = _pkg!.spineIndexOf(path);
+      if (i >= 0) {
+        _follow = false;
+        _gotoSpine(i, {if (u.fragment.isNotEmpty) 'fragment': u.fragment, if (u.fragment.isEmpty) 'progression': 0.0});
+      }
+      return;
+    }
+    if (!const {'http', 'https', 'mailto'}.contains(u.scheme) || u.host == '127.0.0.1') return;
+    if (!mounted || _confirmingLink) return;
+    _confirmingLink = true;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Open this link?'),
+        content: SingleChildScrollView(child: Text(u.toString())),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Open')),
+        ],
+      ),
+    );
+    _confirmingLink = false;
+    if (ok != true) return;
+    try {
+      await launchUrl(u, mode: LaunchMode.externalApplication);
+    } catch (e) {
+      log.w('could not open link: $e');
+    }
   }
 
   String? _tocTitle(String href) {
@@ -683,15 +728,32 @@ class _ReaderPageState extends ConsumerState<ReaderPage> with WidgetsBindingObse
                   isInspectable: kDebugMode,
                   // Our own rubber-band replaces the stock edge glow.
                   overScrollMode: OverScrollMode.NEVER,
-                  useShouldOverrideUrlLoading: false,
-                  mixedContentMode: MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW,
+                  useShouldOverrideUrlLoading: true,
+                  mixedContentMode: MixedContentMode.MIXED_CONTENT_NEVER_ALLOW,
+                  allowFileAccess: false,
+                  allowContentAccess: false,
+                  geolocationEnabled: false,
+                  javaScriptCanOpenWindowsAutomatically: false,
                   minimumFontSize: prefs.minFontSize.round(),
                 ),
                 onWebViewCreated: (c) {
                   _web = c;
                   _registerHandlers(c);
                 },
+                // The page never navigates by itself (meta refresh, SVG links,
+                // redirects): chapters are loaded by the app.
+                shouldOverrideUrlLoading: (c, action) async {
+                  final u = Uri.tryParse('${action.request.url}');
+                  if (u == null || !action.isForMainFrame) return NavigationActionPolicy.CANCEL;
+                  if (action.hasGesture == true) {
+                    _openLink(u);
+                  } else if (defaultTargetPlatform != TargetPlatform.android && _server!.relativePath(u) != null) {
+                    return NavigationActionPolicy.ALLOW; // iOS also asks about the app's own loads
+                  }
+                  return NavigationActionPolicy.CANCEL;
+                },
                 onLoadStop: (c, url) async {
+                  if (url == null || _server!.relativePath(Uri.parse('$url')) == null) return;
                   await c.evaluateJavascript(source: 'ST.init(${jsonEncode(_initPayload())})');
                 },
                 onReceivedError: (c, req, err) => log.e('webview error ${req.url}: ${err.description}'),

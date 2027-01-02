@@ -6,7 +6,9 @@ import 'package:jwt_decoder/jwt_decoder.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../core/constants.dart';
+import '../../core/transport.dart';
 import '../../data/api_client.dart';
+import '../../data/secure_http.dart';
 import '../../providers/providers.dart';
 
 class ServerPage extends ConsumerStatefulWidget {
@@ -35,15 +37,43 @@ class _ServerPageState extends ConsumerState<ServerPage> {
     if (mounted) setState(() => _error = m);
   }
 
+  /// Runs before any credential leaves the device. Throws for an address that
+  /// is not allowed; returns false if the person declines unencrypted HTTP.
+  Future<bool> _confirmTransport(Uri server) async {
+    switch (transportFor(server)) {
+      case Transport.secure:
+        return true;
+      case Transport.refused:
+        throw InsecureTransportException(server.host);
+      case Transport.localCleartext:
+        if (!mounted) return false;
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (c) => AlertDialog(
+            title: const Text('Unencrypted connection'),
+            content: Text('${server.host} uses plain HTTP. Anyone on the same network can read your sign-in and change what the server sends.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+              TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Continue')),
+            ],
+          ),
+        );
+        return ok == true && mounted;
+    }
+  }
+
   Future<void> _login() async {
-    final raw = _url.text.trim();
-    if (raw.isEmpty) return _fail('Enter your server URL');
-    final serverUrl = raw.startsWith('http') ? raw : 'https://$raw';
+    if (_busy) return;
+    if (_url.text.trim().isEmpty) return _fail('Enter your server URL');
+    final parsed = parseServerUrl(_url.text);
+    if (parsed == null) return _fail('That is not a valid server URL');
+    final serverUrl = parsed.toString();
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
+      if (!await _confirmTransport(parsed)) return;
       final authUrl = Uri.parse(serverUrl).resolve('$kApiPrefix/token/app').toString();
       final result = await FlutterWebAuth2.authenticate(url: authUrl, callbackUrlScheme: kAppScheme);
       final token = Uri.parse(result).queryParameters['token'];
@@ -72,6 +102,10 @@ class _ServerPageState extends ConsumerState<ServerPage> {
       if (code == null) throw Exception('QR code is missing a device_code');
       final base = Uri.parse(u.origin).resolve('/').toString();
       _url.text = base;
+      if (!await _confirmTransport(Uri.parse(base))) {
+        if (mounted) setState(() => _scanning = false);
+        return;
+      }
       final token = await ApiClient.exchangeDeviceCode(base, code);
       final access = token['access_token'] as String;
       final username = await ApiClient.currentUsername(base, access);

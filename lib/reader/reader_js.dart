@@ -1,6 +1,5 @@
 import 'dart:ui';
 
-import '../core/constants.dart';
 import '../core/theme.dart';
 import '../models/prefs.dart';
 
@@ -9,8 +8,9 @@ import '../models/prefs.dart';
 /// the read-aloud fragment highlight.
 const readerScript = r'''
 (function(){
-if (window.ST) return;
-var ST = window.ST = {};
+// A book element with id="ST" also shows up as window.ST, so test for our own marker.
+if (window.ST && window.ST.isReader === true) return;
+var ST = window.ST = {isReader: true};
 var cfg = {scroll:false, columns:'auto', maxCols:2, mt:22, mb:22, ml:22, mr:22, gapPct:0, maxInline:720, maxBlock:1440};
 var raOn = false, lpTimer = null, lpFired = false;
 var activeId = null, fragList = [], fragSet = {}, hl = [], relayoutTimer = null, repTimer = null, selTimer = null;
@@ -640,7 +640,8 @@ document.addEventListener('click', function(e){
     e.preventDefault(); e.stopPropagation();
     var type = a.getAttribute('epub:type') || a.getAttribute('type') || '';
     if (/noteref/.test(type)) { footnote(a); return; }
-    call('link', {href: a.href}); return;
+    // An SVG link's href is an object, not a string.
+    call('link', {href: typeof a.href === 'string' ? a.href : new URL(a.href.baseVal, document.baseURI).href}); return;
   }
   var x = e.clientX, y = e.clientY, w = W();
   if (document.caretRangeFromPoint && hl.length) {
@@ -776,7 +777,7 @@ div.center *,p.center *{text-align:center}div.justify *,p.justify *{text-align:j
 
 /// Builds the whole theme / typography stylesheet from preferences. Page layout
 /// (margins, columns) is handled by the injected script, not here.
-String buildReaderCss(Preferences p, ColorTheme theme) {
+String buildReaderCss(Preferences p, ColorTheme theme, {required String fontBase}) {
   final fg = theme.foreground, bg = theme.background, dark = theme.isDark;
   final hasImage = p.bgImage.isNotEmpty;
   final link = themeLink(theme);
@@ -784,10 +785,10 @@ String buildReaderCss(Preferences p, ColorTheme theme) {
 
   // ---- fonts
   for (final f in bundledFontFiles) {
-    b.write("@font-face{font-family:'${f.family}';src:url('$kFontRoute${f.file}');font-weight:${f.weight};font-style:${f.style}}");
+    b.write("@font-face{font-family:'${f.family}';src:url('$fontBase${f.file}');font-weight:${f.weight};font-style:${f.style}}");
   }
   for (final f in p.customFonts) {
-    b.write("@font-face{font-family:'${f['name']}';src:url('$kFontRoute${Uri.encodeComponent(f['filename']!)}')}");
+    b.write("@font-face{font-family:'${f['name']}';src:url('$fontBase${Uri.encodeComponent(f['filename']!)}')}");
   }
   final ovf = p.overrideFont ? '!important' : '';
   b.write('html{--st-serif:${_q(p.serifFont)},Georgia,"Times New Roman",serif;'

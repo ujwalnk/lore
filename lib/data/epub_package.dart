@@ -2,10 +2,16 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 
+import '../core/safe_path.dart';
 import '../models/locator.dart';
 
+/// Normalises a path for *lookups* in the parsed package. Files are only ever
+/// opened through [resolvePackagePath] and [containedFile].
 String _norm(String path) {
-  var s = Uri.decodeFull(path);
+  var s = path;
+  try {
+    s = Uri.decodeFull(path);
+  } catch (_) {} // a literal '%' in a file name
   s = p.posix.normalize(s);
   while (s.startsWith('/')) {
     s = s.substring(1);
@@ -183,15 +189,30 @@ class EpubPackage {
   }
 
   static Future<EpubPackage> load(String rootDir) async {
-    final container = XmlDocument.parse(
-        await File(p.join(rootDir, 'META-INF', 'container.xml')).readAsString());
-    final opfPath = _norm(container.findAllElements('rootfile').first
-        .getAttribute('full-path')!);
-    final opfDir = p.posix.dirname(opfPath);
-    final opf = XmlDocument.parse(await File(p.join(rootDir, opfPath)).readAsString());
+    Future<String> read(String path) async {
+      final f = await containedFile(rootDir, path);
+      if (f == null) throw FileSystemException('Missing or unsafe EPUB entry', path);
+      return f.readAsString();
+    }
 
-    String resolve(String base, String href) =>
-        _norm(p.posix.join(base == '.' ? '' : base, href));
+    final container = XmlDocument.parse(await read('META-INF/container.xml'));
+    final opfPath = resolvePackagePath('', container.findAllElements('rootfile').first
+        .getAttribute('full-path')!);
+    if (opfPath == null) throw const FormatException('Unsafe EPUB package path');
+    final opfDir = p.posix.dirname(opfPath);
+    final opf = XmlDocument.parse(await read(opfPath));
+
+    /// [href] relative to the folder [base], fragment kept. Null = unsafe.
+    String? resolve(String base, String href) {
+      final hash = href.indexOf('#');
+      final path = resolvePackagePath(base, hash < 0 ? href : href.substring(0, hash));
+      if (path == null || hash < 0) return path;
+      var fragment = href.substring(hash);
+      try {
+        fragment = Uri.decodeFull(fragment);
+      } catch (_) {}
+      return '$path$fragment';
+    }
 
     final manifest = <String, XmlElement>{};
     for (final it in opf.findAllElements('item')) {
@@ -205,10 +226,10 @@ class EpubPackage {
       final item = manifest[ref.getAttribute('idref')];
       if (item == null) continue;
       final href = resolve(opfDir, item.getAttribute('href')!);
+      if (href == null) continue;
       var len = 0;
       try {
-        final f = File(p.join(rootDir, href));
-        if (await f.exists()) len = _textLength(await f.readAsString());
+        len = _textLength(await read(href));
       } catch (_) {}
       spine.add(SpineItem(item.getAttribute('id')!, href,
           item.getAttribute('media-type') ?? '', item.getAttribute('media-overlay'), len));
@@ -222,7 +243,7 @@ class EpubPackage {
     try {
       if (navItem != null) {
         final navPath = resolve(opfDir, navItem.getAttribute('href')!);
-        final navDoc = XmlDocument.parse(await File(p.join(rootDir, navPath)).readAsString());
+        final navDoc = XmlDocument.parse(await read(navPath!));
         final navEl = navDoc.findAllElements('nav').firstWhere(
             (n) => (n.getAttribute('epub:type') ?? n.getAttribute('type') ?? '') == 'toc',
             orElse: () => navDoc.findAllElements('nav').first);
@@ -230,8 +251,9 @@ class EpubPackage {
           for (final li in ol.findElements('li')) {
             final a = li.findElements('a').firstOrNull ?? li.findElements('span').firstOrNull;
             final href = a?.getAttribute('href');
-            if (a != null && href != null) {
-              toc.add(TocItem(a.innerText.trim(), resolve(p.posix.dirname(navPath), href), level));
+            final target = href == null ? null : resolve(p.posix.dirname(navPath), href);
+            if (a != null && target != null) {
+              toc.add(TocItem(a.innerText.trim(), target, level));
             }
             final sub = li.findElements('ol').firstOrNull;
             if (sub != null) walk(sub, level + 1);
@@ -244,12 +266,13 @@ class EpubPackage {
         final ncx = tocId == null ? null : manifest[tocId];
         if (ncx != null) {
           final ncxPath = resolve(opfDir, ncx.getAttribute('href')!);
-          final doc = XmlDocument.parse(await File(p.join(rootDir, ncxPath)).readAsString());
+          final doc = XmlDocument.parse(await read(ncxPath!));
           void walk(XmlElement parent, int level) {
             for (final np in parent.findElements('navPoint')) {
               final label = np.findElements('navLabel').first.innerText.trim();
               final src = np.findElements('content').first.getAttribute('src')!;
-              toc.add(TocItem(label, resolve(p.posix.dirname(ncxPath), src), level));
+              final target = resolve(p.posix.dirname(ncxPath), src);
+              if (target != null) toc.add(TocItem(label, target, level));
               walk(np, level + 1);
             }
           }
@@ -260,14 +283,17 @@ class EpubPackage {
 
     // ---- media overlays
     final clips = <MediaClip>[];
+    // The player opens these by path, so a link leading out of the book is out.
+    final audioOk = <String, bool>{};
     for (final s in spine) {
       if (s.overlayId == null) continue;
       final smilItem = manifest[s.overlayId];
       if (smilItem == null) continue;
       final smilPath = resolve(opfDir, smilItem.getAttribute('href')!);
+      if (smilPath == null) continue;
       final smilDir = p.posix.dirname(smilPath);
       try {
-        final doc = XmlDocument.parse(await File(p.join(rootDir, smilPath)).readAsString());
+        final doc = XmlDocument.parse(await read(smilPath));
         for (final par in doc.findAllElements('par')) {
           final text = par.findElements('text').firstOrNull;
           final audio = par.findElements('audio').firstOrNull;
@@ -275,10 +301,16 @@ class EpubPackage {
           final src = text.getAttribute('src')!;
           final hashAt = src.indexOf('#');
           if (hashAt < 0) continue;
+          final textHref = resolvePackagePath(smilDir, src.substring(0, hashAt));
+          final audioHref = resolvePackagePath(smilDir, audio.getAttribute('src')!);
+          if (textHref == null || audioHref == null) continue;
+          final ok = audioOk[audioHref] ??= !await File(p.join(rootDir, audioHref)).exists() ||
+              await containedFile(rootDir, audioHref) != null;
+          if (!ok) continue;
           clips.add(MediaClip(
-            resolve(smilDir, src.substring(0, hashAt)),
+            textHref,
             src.substring(hashAt + 1),
-            resolve(smilDir, audio.getAttribute('src')!),
+            audioHref,
             _clock(audio.getAttribute('clipBegin')),
             _clock(audio.getAttribute('clipEnd')),
           ));
@@ -319,7 +351,7 @@ const audioExtensions = {'.mp3', '.m4a', '.m4b', '.aac', '.ogg', '.opus', '.flac
 /// Natural-sorted list of audio files (root-relative) in an extracted audiobook.
 List<String> listAudioFiles(String rootDir) {
   final files = Directory(rootDir)
-      .listSync(recursive: true)
+      .listSync(recursive: true, followLinks: false)
       .whereType<File>()
       .where((f) => audioExtensions.contains(p.extension(f.path).toLowerCase()))
       .map((f) => p.posix.joinAll(p.split(p.relative(f.path, from: rootDir))))

@@ -1,4 +1,4 @@
-<!-- sync-timestamp: 1798871727 (2027-01-02T06:35:27Z) -->
+<!-- sync-timestamp: 1798876139 (2027-01-02T07:48:59Z) -->
 # Lore (Storyteller Flutter client): repo context
 
 Flutter rewrite of the Storyteller mobile app (original: React Native / Expo, `applications/mobile`).
@@ -8,7 +8,7 @@ Handles ebooks, audiobooks and "readalouds" (EPUB with SMIL media overlays: sync
 - Package name `lore`, Android id `com.example.lore` (placeholder, not yet customised). Version 0.0.1.
 - SDK: Dart >=3.6, Flutter >=3.27. State: Riverpod 2 `Notifier`s. Routing: go_router. HTTP: dio. Storage: sqflite + flutter_secure_storage.
 - Status: builds as an Android release APK. Licence AGPL-3.0-or-later (reader CSS follows Readest); see `THIRD_PARTY_NOTICES.md`.
-- Only `android/` is present in this snapshot (no `ios/`). No tests exist (`flutter_test` is a dev dependency only).
+- Only `android/` is present in this snapshot (no `ios/`). Tests: `test/security_test.dart` (`flutter test`) covers the untrusted-input boundaries.
 
 ## Commands
 
@@ -26,12 +26,13 @@ Android manifest already has INTERNET, WAKE_LOCK, FOREGROUND_SERVICE(_MEDIA_PLAY
 |---|---|
 | `main.dart` | Init order: error hooks, `AppDb.open()`, load prefs, `AudioService.init` (creates `LoreAudioHandler` + the one `AudioPlayer`), `ProviderScope` overrides (`dbProvider`, `audioHandlerProvider`, `initialPrefsProvider`). `StorytellerApp` applies Material 3 + `dynamic_color`; theme mode from prefs. |
 | `router.dart` | Global `router` (go_router). Routes: `/`, `/search`, `/settings`, `/log`, `/custom-theme`, `/custom-fonts`, `/server?uuid=`, `/book/:uuid`, `/listen/:uuid`, `/read/:uuid?format=readaloud\|ebook`, `/shelf/:type`, `/{collection,series,author,narrator,tag}/:uuid`. Unknown routes fall back to Home. |
-| `core/` | `constants.dart` (`kAppScheme='storyteller'`, `kApiPrefix='/api/v2'`, `kFontRoute='/__st/fonts/'`), `theme.dart` (`buildSchemes`, `buildTheme`). |
+| `core/` | `constants.dart` (`kAppScheme='storyteller'`, `kApiPrefix='/api/v2'`, `kFontRoute='/__st/fonts/'`), `theme.dart` (`buildSchemes`, `buildTheme`), `safe_path.dart` (id and package-path checks), `transport.dart` (which addresses may receive a token). |
+| `data/secure_http.dart` | `secureDio()`: every server request goes through it. Applies `core/transport.dart` to each redirect hop. Do not create a bare `Dio()`. |
 | `data/api_client.dart` | `ApiClient(baseUrl, token)`: books, statuses, positions, image/cover/download URLs, `validate()`. Static auth helpers: `exchangeAppToken`, `exchangeDeviceCode` (polls, honours `slow_down`), `currentUsername`. |
 | `data/db.dart` | `AppDb` (sqflite, schema version 1, no migrations yet). Tables: `server`, `book` (raw server JSON), `status`, `download`, `position`, `bookmark`, `highlight`, `kv` (prefs JSON under key `prefs`). |
 | `data/download_service.dart` | Resumable zip download (HTTP `Range`), then extraction in `Isolate.run`; pause/cancel/retry. |
 | `data/epub_package.dart` | Parses an extracted EPUB: spine, TOC (EPUB3 nav, NCX fallback), SMIL media-overlay clips; natural-sorted audio file list for audiobooks. |
-| `data/local_server.dart` | Loopback `HttpServer` (random port) serving the extracted EPUB and bundled fonts to the reader WebView; blocks `..` traversal. |
+| `data/local_server.dart` | Loopback `HttpServer` (random port) serving the extracted EPUB and fonts to the reader WebView under a random per-reader path token; contains every path to its root and sends a CSP that blocks book scripts. |
 | `models/` | `book.dart` (Book, `BookFormat {readaloud, ebook, audiobook}`), `locator.dart` (Readium-compatible `BookLocator`, keeps raw JSON), `prefs.dart` (`Preferences`, `ColorTheme`; ~600 lines). |
 | `providers/providers.dart` | Global `log` (500-line in-memory buffer shown in Settings > Logs), `prefsProvider`, `serversProvider`, `libraryProvider`, `statusesProvider`, `positionServiceProvider`, `downloadsProvider`, shelf selectors. |
 | `audio/audio_handler.dart` | `LoreAudioHandler` (audio_service `BaseAudioHandler`): Android media session + notification, owns the single `AudioPlayer`. `audioHandlerProvider` is overridden in `main()`. |
@@ -55,6 +56,9 @@ Android manifest already has INTERNET, WAKE_LOCK, FOREGROUND_SERVICE(_MEDIA_PLAY
 
 ## Gotchas and conventions
 
+- Books and servers are untrusted. Build file paths from book content only with `resolvePackagePath` / `containedFile`, and from server ids only after `isSafeId` (`Book.fromJson` enforces it).
+- Publisher scripts never run (CSP). Reader behaviour belongs in `readerScript`, which the WebView injects and the CSP does not affect. The WebView never navigates on its own.
+- HTTPS is required except for private-network hosts, which ask for confirmation at sign-in. `usesCleartextTraffic` stays on for those and for the loopback reader.
 - Paginated reader: a chapter's scroll range ends at the last text column, so `pages()` in `reader_js.dart` pads it to whole pages with an invisible `<st-tail>` element. Call `pages()` before `scrollTo` on a page that may be the last, and do not go back to `round(scrollWidth / W)` (cuts off or skips the last page).
 - Closures passed to `Isolate.run` must capture only simple values (Strings). Capturing `this`, DB handles or Riverpod closures fails with "object is unsendable". The extraction function is top-level for this reason. Keep it that way.
 - `extractFileToDisk` picks its decoder from the file extension, so the partial/downloaded file must end in `.zip`.

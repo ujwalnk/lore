@@ -8,11 +8,13 @@ import 'package:dio/dio.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../core/safe_path.dart';
 import '../models/book.dart';
 import '../providers/providers.dart' show log;
 import 'api_client.dart';
 import 'epub_package.dart' show audioExtensions;
 import 'db.dart';
+import 'secure_http.dart';
 
 /// Top-level on purpose: the closure passed to Isolate.run captures only
 /// Strings and a SendPort. Written inline inside [DownloadService.download],
@@ -148,8 +150,11 @@ class DownloadService {
     return d;
   }
 
-  static Future<String> pathFor(String bookUuid, BookFormat f) async =>
-      p.join((await booksDir()).path, bookUuid, f.apiName);
+  static Future<String> pathFor(String bookUuid, BookFormat f) async {
+    // Last line of defence: everything written or deleted goes through here.
+    if (!isSafeId(bookUuid)) throw ArgumentError.value(bookUuid, 'bookUuid', 'not a valid book id');
+    return p.join((await booksDir()).path, bookUuid, f.apiName);
+  }
 
   // extractFileToDisk picks the decoder from the extension, so it must be .zip
   static Future<String> zipPathFor(String bookUuid, BookFormat f) async => '${await pathFor(bookUuid, f)}.zip';
@@ -392,7 +397,7 @@ class DownloadService {
       final resume = have > 0;
       log.d('Fetch attempt ${attempt + 1}: GET ${api.downloadUrl(book.uuid, format.apiName)} '
           '${resume ? 'Range: bytes=$have-' : 'no Range'}${resume && meta.validator != null ? ' If-Range: ${meta.validator}' : ''}');
-      final resp = await Dio().get<ResponseBody>(
+      final resp = await secureDio().get<ResponseBody>(
         api.downloadUrl(book.uuid, format.apiName),
         cancelToken: token,
         options: Options(

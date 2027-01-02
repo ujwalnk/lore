@@ -8,6 +8,8 @@ import 'package:jwt_decoder/jwt_decoder.dart';
 import 'package:logger/logger.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/safe_path.dart';
+import '../core/transport.dart';
 import '../data/api_client.dart';
 import '../data/db.dart';
 import '../data/download_service.dart';
@@ -136,9 +138,14 @@ class LibraryNotifier extends Notifier<LibraryState> {
 
   Future<void> reload() async {
     final rows = await _db.bookRows();
-    final books = rows
-        .map((r) => Book.fromJson((jsonDecode(r['json'] as String) as Map).cast(), r['serverUuid'] as String))
-        .toList();
+    final books = <Book>[];
+    for (final r in rows) {
+      try {
+        books.add(Book.fromJson((jsonDecode(r['json'] as String) as Map).cast(), r['serverUuid'] as String));
+      } catch (e) {
+        log.w('skipped an unreadable cached book: $e');
+      }
+    }
     final positions = <String, TimestampedLocator>{};
     for (final b in books) {
       final p = await _db.position(b.uuid);
@@ -155,13 +162,24 @@ class LibraryNotifier extends Notifier<LibraryState> {
     for (final s in servers) {
       try {
         final api = await ref.read(serversProvider.notifier).api(s.uuid);
-        final books = await api.listBooks();
+        final received = await api.listBooks();
+        // Validate before storing, so one bad record cannot poison the cache.
+        final books = <Map<String, dynamic>>[];
+        final parsed = <Book>[];
+        for (final j in received) {
+          try {
+            parsed.add(Book.fromJson(j, s.uuid));
+            books.add(j);
+          } catch (e) {
+            log.w('skipped an invalid book from the server: $e');
+          }
+        }
+        if (books.isEmpty && received.isNotEmpty) throw const FormatException('no valid books in the response');
         await _db.replaceServerBooks(s.uuid, books);
         try {
           await _db.saveStatuses(s.uuid, await api.listStatuses());
         } catch (_) {}
-        for (final j in books) {
-          final b = Book.fromJson(j, s.uuid);
+        for (final b in parsed) {
           final sp = b.position;
           if (sp == null) continue;
           final local = await _db.position(b.uuid);
@@ -171,7 +189,10 @@ class LibraryNotifier extends Notifier<LibraryState> {
         }
       } catch (e) {
         log.e('Failed to list books for ${s.baseUrl}: $e');
-        error = 'Failed to reach ${Uri.parse(s.baseUrl).host}';
+        final u = Uri.parse(s.baseUrl);
+        error = transportFor(u) == Transport.refused
+            ? '${u.host} needs HTTPS: log in again with an https:// address'
+            : 'Failed to reach ${u.host}';
       }
     }
     await reload();
@@ -182,7 +203,9 @@ class LibraryNotifier extends Notifier<LibraryState> {
   Future<void> refreshBook(Book b) async {
     try {
       final api = await ref.read(serversProvider.notifier).api(b.serverUuid);
-      await _db.upsertBook(b.serverUuid, await api.getBook(b.uuid));
+      final json = await api.getBook(b.uuid);
+      if (Book.fromJson(json, b.serverUuid).uuid != b.uuid) throw const FormatException('server returned another book');
+      await _db.upsertBook(b.serverUuid, json);
       await reload();
     } catch (e) {
       log.e('refreshBook failed: $e');
@@ -301,7 +324,7 @@ class DownloadsNotifier extends Notifier<Map<String, DownloadInfo>> {
     for (final r in rows) {
       final uuid = r['bookUuid'] as String;
       final fmt = BookFormat.values.where((f) => f.apiName == r['format']).firstOrNull;
-      if (fmt == null) continue;
+      if (fmt == null || !isSafeId(uuid)) continue;
       var status = r['status'] as String;
       var progress = (r['progress'] as num?)?.toDouble() ?? 0;
       if (status == 'DOWNLOADING' || status == 'PAUSED' || status == 'EXTRACTING') {

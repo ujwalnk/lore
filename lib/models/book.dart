@@ -1,3 +1,4 @@
+import '../core/safe_path.dart';
 import 'locator.dart';
 
 class Creator {
@@ -117,12 +118,16 @@ class Book {
     String? sha(Map<String, dynamic>? f) =>
         (f?['cover'] as Map?)?['sha256'] as String?;
 
+    // The id becomes a folder name and part of API paths.
+    final uuid = j['uuid'] as String;
+    if (!isSafeId(uuid)) throw const FormatException('Book has an invalid id');
+
     final pos = m('position');
     final ebook = m('ebook'), audio = m('audiobook'), ra = m('readaloud');
     return Book._(
       raw: j,
       serverUuid: serverUuid,
-      uuid: j['uuid'] as String,
+      uuid: uuid,
       id: (j['id'] as num?)?.toInt(),
       title: j['title'] as String? ?? 'Untitled',
       subtitle: j['subtitle'] as String?,
